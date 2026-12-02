@@ -74,7 +74,7 @@ from pptx_video_compactor import (
     load_json_file,
 )
 from pptx_quality_audit import QualityAuditWorker
-from pptx_tools.app_logging import configure_app_logging
+from pptx_tools.app_logging import application_data_directory, configure_app_logging
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.ui_theme import (
@@ -182,6 +182,8 @@ STRINGS = {
         "target_gpu": "目标容量用 GPU",
         "target_gpu_tooltip": "默认关闭。开启后目标容量模式优先尝试 GPU，单个素材失败时回退 CPU。",
         "auto_optimize_tooltip": "压缩后自动评估；PPTX 低于阈值时自动提档并再次评估。",
+        "skip_compressed": "跳过已压缩",
+        "skip_compressed_tooltip": "按内容 SHA-256 历史跳过重复压缩；文件名或 PDF 元数据标记始终受保护。",
         "archive_videos": "高清源视频入库",
         "archive_videos_tooltip": "可选：压缩前归档视频源。可限制为 1080p、仅转兼容 MP4，或保留原片。",
         "archive_off": "视频不入库",
@@ -344,6 +346,8 @@ STRINGS = {
         "target_gpu": "GPU for target size",
         "target_gpu_tooltip": "Off by default. Target-size jobs try GPU first and fall back to CPU per asset.",
         "auto_optimize_tooltip": "Audit after compression; automatically optimize and re-audit PPTX files below the threshold.",
+        "skip_compressed": "Skip already compressed",
+        "skip_compressed_tooltip": "Use SHA-256 history to avoid repeated compression. Filename and PDF metadata markers remain protected.",
         "archive_videos": "Archive source videos",
         "archive_videos_tooltip": "Optional: archive sources before compression. Limit to 1080p, normalize to compatible MP4, or keep original bytes.",
         "archive_off": "Do not archive videos",
@@ -507,6 +511,7 @@ def build_namespace(
     image_ssim_threshold: float = 0.99,
     quality_mode: str = "safe",
     standard_encoder_strategy: str = "auto",
+    report_dir: Path | None = None,
 ) -> argparse.Namespace:
     return argparse.Namespace(
         input_pptx=input_pptx,
@@ -526,6 +531,7 @@ def build_namespace(
         work_dir=None,
         keep_work_dir=False,
         keep_artifacts=False,
+        report_dir=report_dir,
         dry_run=False,
         encoder=(
             "gpu"
@@ -716,6 +722,7 @@ class CompressionWorker(QObject):
     file_started = Signal(object)
     file_completed = Signal(object, bool, object, int, str, str)
     file_failed = Signal(object, str)
+    report_ready = Signal(object, object, object)
 
     def __init__(
         self,
@@ -737,6 +744,9 @@ class CompressionWorker(QObject):
         image_ssim_threshold: float = 0.99,
         quality_mode: str = "safe",
         standard_encoder_strategy: str = "auto",
+        skip_compressed: bool = True,
+        compression_history_root: Path | None = None,
+        report_root: Path | None = None,
     ) -> None:
         super().__init__()
         self.input_paths = input_paths
@@ -757,6 +767,14 @@ class CompressionWorker(QObject):
         self.image_ssim_threshold = image_ssim_threshold
         self.quality_mode = quality_mode
         self.standard_encoder_strategy = standard_encoder_strategy
+        self.skip_compressed = skip_compressed
+        self.compression_history_root = compression_history_root
+        self._owned_reports = (
+            tempfile.TemporaryDirectory(prefix="dmt-compression-session-")
+            if report_root is None
+            else None
+        )
+        self.report_root = Path(report_root or self._owned_reports.name)
         self.cancel_requested = False
         self.asset_pre_encoded_map: dict[Path, dict[str, str]] | None = None
         self.incremental_patch_map: dict[Path, dict[str, object]] | None = None
@@ -792,6 +810,11 @@ class CompressionWorker(QObject):
             )
             file_size = input_pptx.stat().st_size if input_pptx.exists() else 0
             try:
+                task_dir = Path(tempfile.mkdtemp(prefix="task-", dir=self.report_root))
+                audit_source = input_pptx
+                if self.overwrite_original:
+                    audit_source = task_dir / f"original{input_pptx.suffix}"
+                    shutil.copy2(input_pptx, audit_source)
                 library = None
                 archive_result = None
                 registered_deck = None
@@ -829,13 +852,21 @@ class CompressionWorker(QObject):
                     else None
                 )
                 if patch_config:
+                    audit_source = Path(patch_config.get("audit_source") or input_pptx)
+                    patch_report = Path(patch_config["report_path"])
+                    if not patch_report.resolve().is_relative_to(
+                        self.report_root.resolve()
+                    ):
+                        private_report = task_dir / patch_report.name
+                        shutil.copy2(patch_report, private_report)
+                        patch_report = private_report
                     result = compact_failed_assets_into_output(
                         build_namespace(
-                            input_pptx, None, self.profile, self.image_profile
+                            audit_source, None, self.profile, self.image_profile
                         ),
                         failed_media_paths=set(patch_config["failed_media_paths"]),
                         base_output_pptx=Path(patch_config["base_output_pptx"]),
-                        report_path=Path(patch_config["report_path"]),
+                        report_path=patch_report,
                         logger=self._log,
                         progress_callback=lambda done, total, label, fs=file_size: (
                             self._progress(
@@ -860,6 +891,7 @@ class CompressionWorker(QObject):
                             self.image_ssim_threshold,
                             self.quality_mode,
                             self.standard_encoder_strategy,
+                            report_dir=task_dir,
                         ),
                         logger=self._log,
                         progress_callback=lambda done, total, label, fs=file_size: (
@@ -876,6 +908,12 @@ class CompressionWorker(QObject):
                             if self.asset_pre_encoded_map
                             else None
                         ),
+                        library_root=(
+                            self.compression_history_root
+                            if self.skip_compressed
+                            else None
+                        ),
+                        skip_compressed=self.skip_compressed,
                     )
                 output_pptx = result["output_pptx"]
                 if self.image_library_root is not None:
@@ -922,6 +960,8 @@ class CompressionWorker(QObject):
                         library.register_optimized_output(
                             input_pptx, output_pptx, output_digest
                         )
+                if report_path.is_file():
+                    self.report_ready.emit(output_pptx, report_path, audit_source)
                 results.append((input_pptx, output_pptx, size, skipped, reason))
                 digest = (
                     output_digest
@@ -946,7 +986,7 @@ class CompressionWorker(QObject):
             self.processed_bytes += file_size
         if total_files > 1 and self.input_paths:
             suffix = "_experimental" if is_experimental_runtime() else ""
-            summary_path = self.input_paths[0].parent / (
+            summary_path = self.report_root / (
                 f"compression_batch_{time.strftime('%Y%m%d-%H%M%S')}{suffix}.md"
             )
             lines = ["# 批量压缩报告", "", f"- 文件数：{total_files}", ""]
@@ -1157,6 +1197,11 @@ class MainWindow(QMainWindow):
         self.failed_audits = {}
         self.forced_candidates: list[Path] = []
         self.session_report_paths: set[Path] = set()
+        self._report_session = tempfile.TemporaryDirectory(
+            prefix="dmt-compression-session-"
+        )
+        self.report_paths: dict[Path, Path] = {}
+        self.audit_sources: dict[Path, Path] = {}
         self.active_path: Path | None = None
         self.is_running = False
         self.worker_thread: QThread | None = None
@@ -1499,6 +1544,13 @@ class MainWindow(QMainWindow):
         self.target_gpu_checkbox.toggled.connect(
             lambda checked: settings.setValue("compression/target_gpu", checked)
         )
+        self.skip_compressed_checkbox = QCheckBox(self.text["skip_compressed"])
+        self.skip_compressed_checkbox.setToolTip(self.text["skip_compressed_tooltip"])
+        self.skip_compressed_checkbox.setMinimumHeight(control_row_height)
+        self.skip_compressed_checkbox.setChecked(
+            settings.value("compression/skip_compressed", True, bool)
+        )
+        self.skip_compressed_checkbox.toggled.connect(self.on_skip_compressed_changed)
         self.standard_encoder_select = CleanComboBox()
         self.standard_encoder_select.setMinimumHeight(control_row_height)
         self.standard_encoder_select.addItem(
@@ -1698,6 +1750,7 @@ class MainWindow(QMainWindow):
         assessment_controls.addWidget(self.image_threshold_spinbox)
         assessment_actions_layout.addWidget(self.audit_button)
         assessment_actions_layout.addWidget(self.optimize_button)
+        assessment_actions_layout.addWidget(self.skip_compressed_checkbox)
         assessment_actions_layout.addWidget(self.forced_button)
         assessment_actions_layout.addStretch(1)
         self.assessment_primary_controls = (
@@ -2694,7 +2747,9 @@ class MainWindow(QMainWindow):
             return None
         return float(value)
 
-    def current_settings_signature(self) -> tuple[float | None, str, str, bool]:
+    def current_settings_signature(
+        self,
+    ) -> tuple[float | None, str, str, bool, bool]:
         try:
             target_size = self.current_target_size()
         except ValueError:
@@ -2704,7 +2759,12 @@ class MainWindow(QMainWindow):
             self.profile_select.currentData() or "high",
             self.image_profile_select.currentData() or "high",
             self.overwrite_checkbox.isChecked(),
+            self.skip_compressed_checkbox.isChecked(),
         )
+
+    def on_skip_compressed_changed(self, checked: bool) -> None:
+        app_settings().setValue("compression/skip_compressed", checked)
+        self.reset_statuses_for_settings_change()
 
     def reset_statuses_for_settings_change(self) -> None:
         if self._suppress_settings_reset:
@@ -2789,7 +2849,10 @@ class MainWindow(QMainWindow):
             self.file_statuses.pop(path, None)
             output_path = self.output_paths.pop(path, None)
             if output_path is not None:
-                self.cleanup_report_path(output_path.with_suffix(".report.json"))
+                report = self.report_paths.pop(output_path, None)
+                self.audit_sources.pop(output_path, None)
+                if report is not None:
+                    self.cleanup_report_path(report)
         self.refresh_file_list()
         self.refresh_info_text()
         if self.input_paths:
@@ -2963,6 +3026,7 @@ class MainWindow(QMainWindow):
         )
         self.auto_optimize_checkbox.setDisabled(running)
         self.target_gpu_checkbox.setDisabled(running)
+        self.skip_compressed_checkbox.setDisabled(running)
         self.standard_encoder_select.setDisabled(running)
         if hasattr(self, "forced_button"):
             self.forced_button.setDisabled(running or not self.forced_candidates)
@@ -3305,7 +3369,7 @@ class MainWindow(QMainWindow):
                 source_key
             )
             if report_path:
-                report_path = report_path.with_suffix(".report.json")
+                report_path = self.report_for_output(report_path)
             if not report_path or not report_path.exists():
                 self.append_log(
                     f"无法提取增量缓存 {input_pptx.name}：找不到 report.json"
@@ -3334,6 +3398,7 @@ class MainWindow(QMainWindow):
                 "failed_media_paths": failed_paths,
                 "base_output_pptx": output_pptx,
                 "report_path": report_path,
+                "audit_source": self.audit_sources.get(output_pptx, input_pptx),
             }
             incremental_retry_context[input_pptx] = {
                 "video_profile": new_video_profile,
@@ -3369,20 +3434,46 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_incremental_temp_dirs"):
             delattr(self, "_incremental_temp_dirs")
 
+    def report_for_output(self, output_path: Path) -> Path:
+        # Legacy sidecars remain readable, but are never claimed or deleted.
+        return self.report_paths.get(
+            output_path, output_path.with_suffix(".report.json")
+        )
+
+    def on_report_ready(
+        self, output: object, report: object, audit_source: object
+    ) -> None:
+        output, report = Path(output), Path(report)
+        self.report_paths[output] = report
+        self.audit_sources[output] = Path(audit_source)
+        if report.resolve().is_relative_to(Path(self._report_session.name).resolve()):
+            self.session_report_paths.add(report)
+
     def remember_report_path(self, output_path: Path | None) -> None:
         if output_path is None:
             return
-        report_path = output_path.with_suffix(".report.json")
-        if report_path.exists():
+        report_path = self.report_paths.get(output_path)
+        if (
+            report_path is not None
+            and report_path.exists()
+            and report_path.resolve().is_relative_to(
+                Path(self._report_session.name).resolve()
+            )
+        ):
             self.session_report_paths.add(report_path.resolve())
 
     def cleanup_report_path(self, report_path: Path) -> None:
+        if not report_path.resolve().is_relative_to(
+            Path(self._report_session.name).resolve()
+        ):
+            return
         try:
             resolved = report_path.resolve()
         except Exception:
             resolved = report_path
         try:
             resolved.unlink(missing_ok=True)
+            resolved.with_suffix(".md").unlink(missing_ok=True)
         except Exception:
             pass
         self.session_report_paths.discard(resolved)
@@ -3412,7 +3503,7 @@ class MainWindow(QMainWindow):
             return
         output_path = self.output_paths.get(input_path)
         if output_path:
-            report_path = output_path.with_suffix(".report.json")
+            report_path = self.report_for_output(output_path)
         else:
             report_path = input_path.with_name(f"{input_path.stem}.report.json")
 
@@ -3425,7 +3516,16 @@ class MainWindow(QMainWindow):
         self.append_log(f"正在启动画质评估 (SSIM) - {input_path.name}")
         self.append_log("=" * 40)
 
-        self.audit_worker = QualityAuditWorker(input_path, Path("dummy"), report_path)
+        audit_source = self.audit_sources.get(output_path, input_path)
+        if output_path is not None and audit_source.resolve() == output_path.resolve():
+            self.append_log(
+                "Cannot assess overwritten input without an original snapshot."
+            )
+            self._audit_next()
+            return
+        self.audit_worker = QualityAuditWorker(
+            input_path, Path("dummy"), report_path, original_source=audit_source
+        )
 
         self.audit_thread = QThread()
         self.audit_worker.moveToThread(self.audit_thread)
@@ -3745,6 +3845,15 @@ class MainWindow(QMainWindow):
                 if image_library_root is None:
                     self.append_log("[STOP] 已取消选择图片库，未开始压缩。")
                     return
+        compression_history_root = None
+        if self.skip_compressed_checkbox.isChecked():
+            compression_history_root = (
+                image_library_root
+                or video_library_root
+                or self.configured_image_library_root()
+                or self.configured_video_library_root()
+                or application_data_directory() / "compression-history"
+            )
         self.last_settings_signature = self.current_settings_signature()
         self.refresh_info_text()
         self.current_file_label.setText(self.text["running_status"])
@@ -3778,6 +3887,9 @@ class MainWindow(QMainWindow):
             self.image_threshold_spinbox.value(),
             quality_mode,
             str(self.standard_encoder_select.currentData() or "auto"),
+            self.skip_compressed_checkbox.isChecked(),
+            compression_history_root,
+            report_root=Path(self._report_session.name),
         )
         self.worker.asset_pre_encoded_map = getattr(self, "asset_pre_encoded_map", None)
         if hasattr(self, "asset_pre_encoded_map"):
@@ -3792,6 +3904,7 @@ class MainWindow(QMainWindow):
         self.worker.progress.connect(self.on_progress)
         self.worker.log.connect(self.append_log)
         self.worker.file_completed.connect(self.on_file_completed)
+        self.worker.report_ready.connect(self.on_report_ready)
         self.worker.file_failed.connect(self.on_file_failed)
         self.worker.finished.connect(self.on_finished)
         self.worker.failed.connect(self.on_failed)
@@ -3910,7 +4023,7 @@ class MainWindow(QMainWindow):
             output = Path(output_path)
             if skipped_flag or "_forced" in output.stem:
                 continue
-            report_path = output.with_suffix(".report.json")
+            report_path = self.report_for_output(output)
             try:
                 report = load_json_file(report_path, source="Compression report")
             except (OSError, ValueError, SystemExit):
@@ -4032,6 +4145,7 @@ class MainWindow(QMainWindow):
             thread.wait()
         self.cleanup_incremental_temp_dirs()
         self.cleanup_session_reports()
+        self._report_session.cleanup()
         super().closeEvent(event)
 
 

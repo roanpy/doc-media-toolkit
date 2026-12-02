@@ -36,9 +36,17 @@ class QualityAuditWorker(QObject):
     log = Signal(str)
     finished = Signal(list)  # list[AuditResult]
 
-    def __init__(self, input_pptx: Path, output_pptx: Path, report_path: Path):
+    def __init__(
+        self,
+        input_pptx: Path,
+        output_pptx: Path,
+        report_path: Path,
+        *,
+        original_source: Path | None = None,
+    ):
         super().__init__()
         self.input_pptx = input_pptx
+        self.original_source = original_source or input_pptx
         self.output_pptx = output_pptx
         self.report_path = report_path
         self.cancel_requested = False
@@ -330,7 +338,7 @@ class QualityAuditWorker(QObject):
                     self.log.emit("报告中指定的独立媒体输入或输出不存在，无法对比。")
                     return
             else:
-                with ZipFile(self.input_pptx, "r") as zin:
+                with ZipFile(self.original_source, "r") as zin:
                     for asset in assets_to_check:
                         try:
                             self._extract_asset(zin, asset["media_path"], original_dir)

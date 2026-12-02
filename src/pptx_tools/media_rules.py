@@ -13,6 +13,32 @@ _WINDOWS_RESERVED = re.compile(
 )
 MEDIA_NAME_MAX_LENGTH = 80
 MEDIA_COMPONENT_MAX_BYTES = 255
+_GENERIC_MEDIA_NAME = re.compile(
+    r"^(?:(?:media|video|movie|image|picture|object|媒体|视频|影片|图片|对象)[\s_.-]*\d*|(?:VID|IMG|DSC|MOV|PXL)[_-]*\d[\d_-]+|\d+|[0-9a-f]{16,64})$",
+    re.IGNORECASE,
+)
+
+
+def contextual_import_name(value: str, context: str, *, fallback: str = "media") -> str:
+    """Use factual source context for placeholders, never invent visual content.
+
+    Existing descriptive names remain unchanged. This applies only on import;
+    it does not rename an existing library or imply AI/visual verification.
+    """
+    stem = (
+        Path(value).stem
+        if Path(value).suffix.lower()
+        in {".mp4", ".mov", ".avi", ".wmv", ".mkv", ".png", ".jpg", ".jpeg", ".gif"}
+        else value
+    )
+    generic = (
+        not stem.strip()
+        or _GENERIC_MEDIA_NAME.fullmatch(stem.strip())
+        or "\ufffd" in stem
+    )
+    if generic and context.strip():
+        return normalize_import_name(context, fallback=fallback)
+    return normalize_import_name(value, fallback=fallback)
 
 
 def _truncate_utf8(value: str, max_bytes: int) -> str:

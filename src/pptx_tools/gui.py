@@ -235,7 +235,8 @@ HELP_SECTIONS = {
               <li>目标体积安全模式默认使用 CPU 两遍编码；只有手动开启“目标容量用 GPU”才尝试 GPU。</li>
               <li>“阈值”是 SSIM 画质门槛，数值越高越严格；鼠标悬停可查看推荐区间。</li>
               <li>如果视频已经足够小，会直接保留原文件，避免反向变大。</li>
-              <li>过程视频默认只放在临时目录；成功或手动停止会清理，普通处理错误时才会在源文件旁保留诊断目录。</li>
+              <li>桌面压缩的过程报告、批量摘要和失败诊断保存在独立临时任务目录，不写在源文件旁；评估和提档完成、关闭页面后清理。不会自动删除源目录中的历史报告或视频文件夹。</li>
+              <li>覆盖压缩会临时保留原文件副本用于画质对比，此副本不是永久备份。哈希关联不等于保存了原始字节；需要精确还原时，请保留原始文档备份。</li>
             </ul>
             """,
         ),
@@ -370,7 +371,8 @@ HELP_SECTIONS = {
               <li>Target-size mode compresses videos first, then lowers image quality only if needed; Image Low may downsample to 80% pixel dimensions.</li>
               <li>Safe target-size mode uses CPU two-pass encoding unless “GPU for target size” is explicitly enabled.</li>
               <li>The Limit field is the SSIM quality threshold; hover it to see the suggested ranges.</li>
-              <li>Process videos stay in a temp folder by default; success and manual stops clean them, while ordinary failures preserve a diagnostic folder beside the source.</li>
+              <li>Desktop reports, batch summaries and failure diagnostics use private temporary task folders, not source-adjacent files. They remain available for assessment/retry until the page closes. Historical reports and video folders are never deleted automatically.</li>
+              <li>In-place compression keeps a temporary original snapshot for assessment, not a permanent backup. A hash association does not prove original bytes are stored; retain original document backups for exact recovery.</li>
             </ul>
             """,
         ),

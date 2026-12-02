@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from pptx_tools.media_rules import (
+    contextual_import_name,
     fit_media_component,
     normalize_import_name,
     normalize_media_category,
@@ -14,6 +15,24 @@ from pptx_tools.video_manager import _unique_path, _variant_filename
 
 
 class MediaRulesTests(unittest.TestCase):
+    def test_placeholder_names_use_source_context_without_guessing_content(self):
+        for placeholder in (
+            "media1.mp4",
+            "视频 12",
+            "image1",
+            "1234567890",
+            "bad\ufffdname",
+        ):
+            self.assertEqual(
+                contextual_import_name(placeholder, "Demo-slide3-video1"),
+                "Demo-slide3-video1",
+            )
+        self.assertEqual(
+            contextual_import_name("Robot-assembly", "Demo-slide3-video1"),
+            "Robot-assembly",
+        )
+        self.assertEqual(contextual_import_name("image1", ""), "image1")
+
     def test_windows_device_names_are_safe_even_with_extensions(self) -> None:
         for value in ("CON", "con.txt", "AUX.tar.gz", "COM1.mp4", "LPT³.png"):
             self.assertFalse(

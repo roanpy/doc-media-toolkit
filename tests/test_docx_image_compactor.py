@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import tempfile
@@ -12,6 +13,7 @@ from PIL import Image
 
 from docx_image_compactor import compact_docx
 from pptx_output_watermark.libreoffice_runner import resolve_soffice_path
+from pptx_video_compactor import lookup_compression_history
 
 
 RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -78,11 +80,39 @@ def make_docx(
 
 
 class DocxImageCompactorTest(unittest.TestCase):
+    def test_structure_validation_rejects_unrelated_relationship_changes(self) -> None:
+        from docx_image_compactor import _validate_structure
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.docx"
+            changed = root / "changed.docx"
+            make_docx(source)
+            with ZipFile(source) as original, ZipFile(changed, "w") as candidate:
+                for info in original.infolist():
+                    data = original.read(info.filename)
+                    if info.filename == "word/_rels/document.xml.rels":
+                        data = data.replace(b"media/image1.png", b"media/other.png")
+                    candidate.writestr(info, data)
+            with self.assertRaisesRegex(RuntimeError, "relationships changed"):
+                _validate_structure(source, changed, set())
+            invalid = root / "invalid-relationship-element.docx"
+            with ZipFile(source) as original, ZipFile(invalid, "w") as candidate:
+                for info in original.infolist():
+                    data = original.read(info.filename)
+                    if info.filename == "word/_rels/document.xml.rels":
+                        data = data.replace(b"Relationships", b"NotRelationships")
+                    candidate.writestr(info, data)
+            with self.assertRaisesRegex(RuntimeError, "relationships changed"):
+                _validate_structure(source, invalid, set())
+
     def test_compresses_only_referenced_media_and_preserves_package_parts(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             source = root / "input.docm"
             output = root / "output.docm"
+            library = root / "library"
+            library.mkdir()
             make_docx(source, macro=True)
 
             result = compact_docx(
@@ -90,19 +120,37 @@ class DocxImageCompactorTest(unittest.TestCase):
                 0.3,
                 output=output,
                 validate_render=False,
+                library_root=library,
                 logger=lambda _: None,
             )
 
             self.assertLess(output.stat().st_size, source.stat().st_size)
             self.assertLessEqual(output.stat().st_size, 300_000)
             with ZipFile(source) as before, ZipFile(output) as after:
-                self.assertEqual(set(before.namelist()), set(after.namelist()))
+                after_names = set(after.namelist())
+                tagged = [name for name in after_names if ".dmt-" in name]
+                self.assertEqual(len(tagged), 1, after_names)
+                self.assertNotIn("word/media/image1.png", after_names)
                 for name in set(before.namelist()) - {"word/media/image1.png"}:
+                    if name.endswith(".rels"):
+                        continue
                     self.assertEqual(before.read(name), after.read(name), name)
                 self.assertLess(
-                    len(after.read("word/media/image1.png")),
+                    len(after.read(tagged[0])),
                     len(before.read("word/media/image1.png")),
                 )
+                source_hash = hashlib.sha256(
+                    before.read("word/media/image1.png")
+                ).hexdigest()
+                compressed_hash = hashlib.sha256(after.read(tagged[0])).hexdigest()
+            self.assertEqual(
+                lookup_compression_history(library, source_hash)["matched_content"],
+                "source",
+            )
+            self.assertEqual(
+                lookup_compression_history(library, compressed_hash)["matched_content"],
+                "compressed",
+            )
             report = json.loads(result["report_path"].read_text(encoding="utf-8"))
             self.assertEqual(report["target"]["status"], "met")
             self.assertTrue(report["presentation"]["macro_parts_preserved"])

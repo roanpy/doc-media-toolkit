@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -24,6 +25,7 @@ from pptx_video_compactor import (
     assign_image_plan,
     audit_encoded_assets,
     classify_image_content,
+    compression_report_path,
     dynamic_package_reserve_bytes,
     encode_image_asset,
     experimental_output_stem,
@@ -382,6 +384,12 @@ def _outline_fingerprint(
 
 def _document_fingerprint(reader: PdfReader) -> dict[str, Any]:
     root = reader.trailer["/Root"]
+    info = reader.trailer.get("/Info")
+    info_values = (
+        {str(key): str(value) for key, value in info.get_object().items()}
+        if info is not None
+        else {}
+    )
     metadata_object = root.get("/Metadata")
     xmp_hash = (
         hashlib.sha256(metadata_object.get_object().get_data()).hexdigest()
@@ -407,7 +415,7 @@ def _document_fingerprint(reader: PdfReader) -> dict[str, Any]:
         "attachments": _attachment_fingerprint(reader),
         "outline": _outline_fingerprint(reader),
         "page_labels": list(reader.page_labels),
-        "metadata": dict(reader.metadata or {}),
+        "metadata": info_values,
         "xmp_hash": xmp_hash,
         "catalog_keys": sorted(str(key) for key in root.keys()),
         "catalog_settings": {
@@ -428,10 +436,31 @@ def _document_fingerprint(reader: PdfReader) -> dict[str, Any]:
     }
 
 
+def _xmp_without_compression_marker(path: Path) -> dict[str, str]:
+    with pikepdf.open(path) as document:
+        with document.open_metadata() as metadata:
+            values = {str(key): str(value) for key, value in metadata.items()}
+    values.pop("dmt:compressed", None)
+    values.pop("compressed", None)
+    return values
+
+
 def _validate_structure(source: Path, output: Path) -> None:
+    if _xmp_without_compression_marker(source) != _xmp_without_compression_marker(
+        output
+    ):
+        raise RuntimeError("PDF XMP metadata changed beyond the compression marker")
     before = PdfReader(source, strict=False)
     after = PdfReader(output, strict=False)
-    if _document_fingerprint(before) != _document_fingerprint(after):
+    before_fp = _document_fingerprint(before)
+    after_fp = _document_fingerprint(after)
+    before_fp.pop("xmp_hash", None)
+    after_fp.pop("xmp_hash", None)
+    before_keys = set(before_fp.pop("catalog_keys"))
+    after_keys = set(after_fp.pop("catalog_keys"))
+    if (before_keys ^ after_keys) - {"/Metadata"}:
+        raise RuntimeError("PDF catalog structure changed beyond XMP metadata")
+    if before_fp != after_fp:
         raise RuntimeError("PDF non-image structure, text, or page content changed")
 
 
@@ -522,6 +551,8 @@ def _write_pdf(
     source: Path,
     output: Path,
     assets: dict[ImageKey, ImageAsset],
+    *,
+    image_profile: str = "high",
 ) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
@@ -584,11 +615,50 @@ def _write_pdf(
                         )
                     else:
                         image_object.write(encoded, filter=pikepdf.Name("/DCTDecode"))
+            encoded_assets = [
+                asset
+                for asset in assets.values()
+                if asset.status == "encoded" and asset.quality_status == "passed"
+            ]
+            if encoded_assets:
+                marker = json.dumps(
+                    {
+                        "profile": image_profile,
+                        "images": len(encoded_assets),
+                        "quality_min": min(a.quality for a in encoded_assets),
+                        "quality_max": max(a.quality for a in encoded_assets),
+                        "timestamp": datetime.now(timezone.utc).isoformat(
+                            timespec="seconds"
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+                original_docinfo = dict(document.docinfo)
+                with document.open_metadata(set_pikepdf_as_editor=False) as meta:
+                    meta["dmt:compressed"] = marker
+                for key in list(document.docinfo.keys()):
+                    del document.docinfo[key]
+                for key, value in original_docinfo.items():
+                    document.docinfo[key] = value
             document.save(temp)
         _validate_structure(source, temp)
         temp.replace(output)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def pdf_compression_marker(pdf_path: Path) -> dict[str, Any] | None:
+    """Read this application's compression marker from PDF XMP metadata."""
+    try:
+        with pikepdf.open(pdf_path) as document:
+            with document.open_metadata() as meta:
+                raw = meta.get("dmt:compressed")
+                if raw is None:
+                    return None
+                marker = json.loads(str(raw))
+                return marker if isinstance(marker, dict) else None
+    except Exception:
+        return None
 
 
 def compact_pdf(
@@ -601,6 +671,7 @@ def compact_pdf(
     forced: bool = False,
     safe_output: Path | None = None,
     confirm_forced: bool = False,
+    report_dir: Path | None = None,
     logger: Logger = print,
 ) -> dict[str, Any]:
     source = source.expanduser().resolve()
@@ -614,10 +685,30 @@ def compact_pdf(
     if _is_signed(reader):
         raise RuntimeError("Digitally signed PDFs are refused in safe compression")
 
+    marker = pdf_compression_marker(source)
+    if marker is not None:
+        reason = (
+            f"PDF already compressed by this tool (profile={marker.get('profile')}, "
+            f"images={marker.get('images')}); skipped."
+        )
+        logger(reason)
+        report_path = write_target_skip_report(
+            source, target_size_mb, reason, report_dir=report_dir
+        )
+        return {
+            "input": source,
+            "output": source,
+            "report_path": report_path,
+            "skipped": True,
+        }
+
     target_bytes = mb_to_bytes(target_size_mb)
     if target_bytes >= source.stat().st_size:
         report_path = write_target_skip_report(
-            source, target_size_mb, "Source PDF already meets the target"
+            source,
+            target_size_mb,
+            "Source PDF already meets the target",
+            report_dir=report_dir,
         )
         return {
             "input": source,
@@ -634,6 +725,9 @@ def compact_pdf(
         raise ValueError("PDF output must be a separate .pdf file")
     if output.exists():
         raise FileExistsError(f"PDF output already exists: {output}")
+    report_path = compression_report_path(output, report_dir)
+    report_json_existed = report_path.exists()
+    report_markdown_existed = report_path.with_suffix(".md").exists()
     if forced:
         if not confirm_forced or safe_output is None:
             raise ValueError(
@@ -688,7 +782,7 @@ def compact_pdf(
                 preserve_image_metadata=False,
                 logger=logger,
             )
-            _write_pdf(source, output, assets)
+            _write_pdf(source, output, assets, image_profile=image_profile)
 
         encode_and_package(image_budget)
         attempts = [
@@ -738,7 +832,6 @@ def compact_pdf(
             )
 
         render_validation = validate_render_layout(source, output)
-        report_path = output.with_suffix(".report.json")
         report = {
             "input_kind": "pdf",
             "input_pptx": str(source),
@@ -771,5 +864,7 @@ def compact_pdf(
         shutil.rmtree(work_dir, ignore_errors=True)
         if not completed:
             output.unlink(missing_ok=True)
-            output.with_suffix(".report.json").unlink(missing_ok=True)
-            output.with_suffix(".report.md").unlink(missing_ok=True)
+            if not report_json_existed:
+                report_path.unlink(missing_ok=True)
+            if not report_markdown_existed:
+                report_path.with_suffix(".md").unlink(missing_ok=True)

@@ -47,6 +47,10 @@ def log_directory() -> Path:
     return root / app_dir_name() / "logs"
 
 
+def application_data_directory() -> Path:
+    return log_directory().parent
+
+
 def configure_app_logging() -> Path:
     directory = log_directory()
     try:

@@ -20,9 +20,11 @@ from pptx_video_compactor import (
     assign_image_plan,
     audit_encoded_assets,
     classify_image_content,
+    compression_report_path,
     dynamic_package_reserve_bytes,
     encode_image_asset,
     experimental_output_stem,
+    file_sha256,
     image_detail_metrics,
     image_report_entry,
     mb_to_bytes,
@@ -30,7 +32,11 @@ from pptx_video_compactor import (
     measure_media_ssim,
     next_target_media_budget,
     patch_output_pptx,
+    record_compression,
     referenced_ooxml_images,
+    resolve_zip_target,
+    source_path_from_rels_path,
+    unique_tagged_media_path,
     target_report_fields,
     write_markdown_report,
     write_target_skip_report,
@@ -168,18 +174,53 @@ def default_output_path(
     return _default_output_path(source, target_size_mb, forced)
 
 
+def _relationship_fingerprint(
+    archive: ZipFile,
+    path: str,
+    renamed_media: dict[str, str] | None = None,
+) -> tuple[str, list[tuple[str, tuple[tuple[str, str], ...], str]]]:
+    reverse = {new: old for old, new in (renamed_media or {}).items()}
+    root = ET.fromstring(archive.read(path))
+    source_xml = source_path_from_rels_path(path)
+    result = []
+    for relationship in root:
+        attributes = dict(relationship.attrib)
+        target = attributes.pop("Target", "")
+        if attributes.get("TargetMode") == "External" or source_xml is None:
+            resolved = target
+        else:
+            resolved = resolve_zip_target(source_xml, target)
+            resolved = reverse.get(resolved, resolved)
+        result.append((relationship.tag, tuple(sorted(attributes.items())), resolved))
+    return root.tag, sorted(result)
+
+
 def _validate_structure(
     source: Path,
     output: Path,
     replaced_media: set[str],
+    renamed_media: dict[str, str] | None = None,
 ) -> None:
+    renamed_media = renamed_media or {}
     with ZipFile(source) as original, ZipFile(output) as candidate:
         original_names = set(original.namelist())
         candidate_names = set(candidate.namelist())
-        if original_names != candidate_names:
+        expected_names = {renamed_media.get(name, name) for name in original_names}
+        if expected_names != candidate_names:
             raise RuntimeError("DOCX package members changed")
-        for name in original_names - replaced_media:
-            if original.read(name) != candidate.read(name):
+        for name in original_names - replaced_media - set(renamed_media):
+            candidate_name = renamed_media.get(name, name)
+            if name.endswith(".rels"):
+                if _relationship_fingerprint(
+                    original, name
+                ) != _relationship_fingerprint(
+                    candidate, candidate_name, renamed_media
+                ):
+                    raise RuntimeError(
+                        f"DOCX relationships changed unexpectedly: {name}"
+                    )
+                continue
+            if original.read(name) != candidate.read(candidate_name):
                 raise RuntimeError(f"DOCX non-media part changed: {name}")
         for macro_path in ("word/vbaProject.bin", "word/vbaData.xml"):
             if macro_path in original_names and original.read(
@@ -247,6 +288,9 @@ def compact_docx(
     safe_output: Path | None = None,
     confirm_forced: bool = False,
     validate_render: bool = True,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
+    report_dir: Path | None = None,
     logger: Logger = print,
 ) -> dict[str, Any]:
     source = source.expanduser().resolve()
@@ -265,7 +309,10 @@ def compact_docx(
     target_bytes = mb_to_bytes(target_size_mb)
     if target_bytes >= source.stat().st_size:
         report_path = write_target_skip_report(
-            source, target_size_mb, "Source Word document already meets the target"
+            source,
+            target_size_mb,
+            "Source Word document already meets the target",
+            report_dir=report_dir,
         )
         return {
             "input": source,
@@ -284,6 +331,9 @@ def compact_docx(
         raise ValueError("Word output must not overwrite the source file")
     if output.exists():
         raise FileExistsError(f"Word output already exists: {output}")
+    report_path = compression_report_path(output, report_dir)
+    report_json_existed = report_path.exists()
+    report_markdown_existed = report_path.with_suffix(".md").exists()
     if forced:
         if not confirm_forced or safe_output is None:
             raise ValueError(
@@ -322,6 +372,8 @@ def compact_docx(
                 image_profile,
                 max(1, image_budget),
                 preserve_quality_fallbacks=True,
+                library_root=library_root,
+                skip_compressed=skip_compressed,
             )
             for index, asset in enumerate(assets.values()):
                 asset_dir = encoded_dir / str(index)
@@ -335,12 +387,42 @@ def compact_docx(
                 forced=forced,
                 logger=logger,
             )
+            relationship_map: dict[str, str] = {}
+            remove_paths: set[str] = set()
+            replacements: dict[str, Path] = {}
+            with ZipFile(source) as archive:
+                reserved_paths = set(archive.namelist())
+            for name, asset in assets.items():
+                if asset.quality_status == "below_threshold" and asset.extracted_path:
+                    asset.output_path = asset.extracted_path
+                    asset.output_media_path = asset.media_path
+                    asset.target_bytes = asset.zip_size
+                    asset.status = "copied"
+                out_name = unique_tagged_media_path(
+                    asset, reserved_paths | set(replacements)
+                )
+                asset.output_media_path = out_name
+                replacements[out_name] = Path(asset.output_path)
+                if out_name != name:
+                    relationship_map[name] = out_name
+                    remove_paths.add(name)
             patch_output_pptx(
                 source,
                 output,
-                {name: Path(asset.output_path) for name, asset in assets.items()},
+                replacements,
+                relationship_path_map=relationship_map,
+                remove_paths=remove_paths,
             )
-            _validate_structure(source, output, set(assets))
+            _validate_structure(
+                source,
+                output,
+                set(assets),
+                renamed_media={
+                    name: asset.output_media_path
+                    for name, asset in assets.items()
+                    if asset.output_media_path != name
+                },
+            )
 
         encode_and_package(media_budget)
         attempts = [
@@ -375,6 +457,8 @@ def compact_docx(
                 image_profile,
                 max(1, image_budget),
                 preserve_quality_fallbacks=True,
+                library_root=library_root,
+                skip_compressed=skip_compressed,
             )
             if media_plan_signature({}, assets) == previous_plan:
                 logger("Target capacity retry skipped: media plan is unchanged")
@@ -393,7 +477,6 @@ def compact_docx(
             if validate_render
             else {"status": "not_requested"}
         )
-        report_path = output.with_suffix(".report.json")
         report = {
             "input_kind": "docm" if source.suffix.lower() == ".docm" else "docx",
             "input_pptx": str(source),
@@ -414,6 +497,28 @@ def compact_docx(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         write_markdown_report(report_path, report)
+        if library_root is not None:
+            for asset in assets.values():
+                output_path = Path(asset.output_path)
+                if (
+                    asset.quality_status == "passed"
+                    and asset.status in {"encoded", "reused"}
+                    and output_path.is_file()
+                ):
+                    if not asset.source_sha256:
+                        asset.source_sha256 = file_sha256(Path(asset.extracted_path))
+                    record_compression(
+                        library_root,
+                        asset.source_sha256,
+                        image_profile,
+                        asset.quality,
+                        asset.scale,
+                        asset.source_ssim,
+                        asset.zip_size,
+                        output_path.stat().st_size,
+                        source_deck=source.name,
+                        compressed_path=output_path,
+                    )
         completed = True
         return {
             "input": source,
@@ -425,5 +530,7 @@ def compact_docx(
         shutil.rmtree(work_dir, ignore_errors=True)
         if not completed:
             output.unlink(missing_ok=True)
-            output.with_suffix(".report.json").unlink(missing_ok=True)
-            output.with_suffix(".report.md").unlink(missing_ok=True)
+            if not report_json_existed:
+                report_path.unlink(missing_ok=True)
+            if not report_markdown_existed:
+                report_path.with_suffix(".md").unlink(missing_ok=True)

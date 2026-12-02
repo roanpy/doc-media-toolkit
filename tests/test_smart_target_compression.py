@@ -29,6 +29,7 @@ from pptx_video_compactor import (
     encode_asset,
     is_supported_standalone_image,
     images_pixel_identical,
+    is_tagged_compressed,
     mb_to_bytes,
     load_runtime_config,
     media_plan_signature,
@@ -36,11 +37,16 @@ from pptx_video_compactor import (
     parse_pptx_assets,
     quality_variant_output_path,
     should_copy,
+    tagged_media_path,
     target_report_fields,
     target_size_filename_label,
     write_standalone_report,
 )
-from pptx_video_compactor_gui import CompressionWorker, build_namespace
+from pptx_video_compactor_gui import (
+    STRINGS as COMPRESSION_STRINGS,
+    CompressionWorker,
+    build_namespace,
+)
 
 
 class SmartTargetContractTest(unittest.TestCase):
@@ -158,6 +164,263 @@ class SmartTargetContractTest(unittest.TestCase):
         assign_image_plan(assets, "high", target_image_bytes=1_600)
 
         self.assertGreater(assets["large"].quality, assets["small"].quality)
+
+    def test_image_plan_keeps_differentiating_under_deep_pressure(self) -> None:
+        assets = {
+            "hero": ImageAsset(
+                media_path="ppt/media/hero.jpg",
+                zip_size=1_000,
+                width=4000,
+                height=3000,
+                display_width_px=1800,
+                display_height_px=1350,
+                max_area_ratio=1.0,
+                content_type="photo",
+            ),
+            "icon": ImageAsset(
+                media_path="ppt/media/icon.jpg",
+                zip_size=1_000,
+                width=800,
+                height=800,
+                display_width_px=64,
+                display_height_px=64,
+                max_area_ratio=0.01,
+                content_type="photo",
+            ),
+            "diagram": ImageAsset(
+                media_path="ppt/media/diagram.jpg",
+                zip_size=1_000,
+                width=2400,
+                height=1600,
+                display_width_px=1200,
+                display_height_px=800,
+                max_area_ratio=0.45,
+                content_type="screenshot_or_text",
+            ),
+        }
+
+        # Deep pressure: target budget far below the current image bytes.
+        assign_image_plan(assets, "high", target_image_bytes=600)
+
+        self.assertGreater(assets["hero"].quality, assets["icon"].quality)
+        self.assertGreater(assets["diagram"].quality, assets["icon"].quality)
+        # Content floors still hold even under deep pressure.
+        self.assertGreaterEqual(assets["diagram"].quality, 80)
+        self.assertGreaterEqual(assets["icon"].quality, 50)
+        # Every asset keeps at least half of the source pixels, so a small
+        # icon reused larger in another deck does not visibly break.
+        for name in ("hero", "icon", "diagram"):
+            self.assertGreaterEqual(assets[name].scale, 0.5, name)
+
+    def test_image_plan_copies_below_threshold_original(self) -> None:
+        asset = ImageAsset(
+            media_path="ppt/media/failed.jpg",
+            zip_size=1_000,
+            max_area_ratio=0.5,
+            content_type="photo",
+            quality_status="below_threshold",
+            extracted_path="/tmp/original.jpg",
+            output_path="/tmp/degraded.jpg",
+        )
+
+        assign_image_plan({asset.media_path: asset}, "high", target_image_bytes=100)
+
+        self.assertEqual(asset.status, "copy_requested")
+        self.assertEqual(asset.output_path, asset.extracted_path)
+        self.assertEqual(asset.target_bytes, asset.zip_size)
+
+    def test_tagged_images_are_never_recompressed(self) -> None:
+        assets = {
+            "tagged": ImageAsset(
+                media_path="ppt/media/image1.dmt-82-s1_00.png",
+                zip_size=50_000,
+                max_area_ratio=0.8,
+                content_type="photo",
+            ),
+            "plain": ImageAsset(
+                media_path="ppt/media/image2.png",
+                zip_size=50_000,
+                max_area_ratio=0.8,
+                content_type="photo",
+            ),
+        }
+
+        # Deep pressure: untagged image gets compressed, tagged one is copied.
+        assign_image_plan(assets, "high", target_image_bytes=10_000)
+
+        self.assertEqual(assets["tagged"].status, "copy_requested")
+        self.assertEqual(assets["tagged"].quality, 100)
+        self.assertEqual(assets["tagged"].target_bytes, 50_000)
+        self.assertEqual(assets["plain"].status, "planned")
+        self.assertLess(assets["plain"].quality, 100)
+
+    def test_compressed_images_are_tagged_in_output_name(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            source = work / "in.pptx"
+            encoded = work / "encoded.jpg"
+            Image.new("RGB", (8, 8), "red").save(encoded, "JPEG")
+            with ZipFile(source, "w", ZIP_DEFLATED) as zf:
+                zf.writestr(
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.jpg"/>'
+                    "</Relationships>",
+                )
+                zf.write(encoded, "ppt/media/image1.jpg")
+            asset = ImageAsset(
+                media_path="ppt/media/image1.jpg",
+                zip_size=encoded.stat().st_size,
+                status="encoded",
+                quality=82,
+                scale=1.0,
+                quality_status="passed",
+                extracted_path=str(encoded),
+                output_path=str(encoded),
+            )
+            out = work / "out.pptx"
+            build_output_pptx(source, out, {}, {asset.media_path: asset})
+            with ZipFile(out) as zf:
+                names = zf.namelist()
+                tagged = [n for n in names if ".dmt-" in n]
+                self.assertEqual(len(tagged), 1, names)
+                self.assertNotIn("ppt/media/image1.jpg", names)
+                rels = zf.read("ppt/slides/_rels/slide1.xml.rels").decode()
+                self.assertIn("dmt-82-s1_00", rels)
+
+    def test_compression_tag_collision_preserves_both_images(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            source = work / "in.pptx"
+            red = work / "red.jpg"
+            blue = work / "blue.jpg"
+            Image.new("RGB", (8, 8), "red").save(red, "JPEG")
+            Image.new("RGB", (8, 8), "blue").save(blue, "JPEG")
+            with ZipFile(source, "w", ZIP_DEFLATED) as zf:
+                zf.writestr(
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.jpg"/>'
+                    "</Relationships>",
+                )
+                zf.write(red, "ppt/media/image1.jpg")
+                zf.write(blue, "ppt/media/image1.dmt-82-s1_00.jpg")
+            new_asset = ImageAsset(
+                media_path="ppt/media/image1.jpg",
+                zip_size=red.stat().st_size,
+                status="encoded",
+                quality=82,
+                scale=1.0,
+                quality_status="passed",
+                extracted_path=str(red),
+                output_path=str(red),
+            )
+            existing_asset = ImageAsset(
+                media_path="ppt/media/image1.dmt-82-s1_00.jpg",
+                zip_size=blue.stat().st_size,
+                status="copied",
+                extracted_path=str(blue),
+                output_path=str(blue),
+            )
+            output = work / "out.pptx"
+            build_output_pptx(
+                source,
+                output,
+                {},
+                {
+                    new_asset.media_path: new_asset,
+                    existing_asset.media_path: existing_asset,
+                },
+            )
+            with ZipFile(output) as archive:
+                names = set(archive.namelist())
+                self.assertIn("ppt/media/image1.dmt-82-s1_00.jpg", names)
+                renamed = new_asset.output_media_path
+                self.assertNotEqual(renamed, existing_asset.media_path)
+                self.assertTrue(is_tagged_compressed(renamed))
+                renamed_stem, renamed_suffix = renamed.rsplit(".dmt-", 1)
+                self.assertTrue(renamed_stem.endswith("_compact1"))
+                self.assertEqual(renamed_suffix, "82-s1_00.jpg")
+                self.assertEqual(archive.read(renamed), red.read_bytes())
+                self.assertEqual(
+                    archive.read(existing_asset.media_path), blue.read_bytes()
+                )
+
+    def test_compression_tag_refreshes_after_quality_retry(self) -> None:
+        asset = ImageAsset(
+            media_path="ppt/media/image1.jpg",
+            zip_size=100,
+            status="encoded",
+            quality=90,
+            scale=0.75,
+            quality_status="passed",
+            output_media_path="ppt/media/image1.dmt-82-s1_00.jpg",
+        )
+        self.assertEqual(tagged_media_path(asset), "ppt/media/image1.dmt-90-s0_75.jpg")
+
+    def test_worker_uses_history_root_only_when_skip_is_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source.png"
+            output = root / "output.png"
+            Image.new("RGB", (8, 8), "red").save(source)
+            Image.new("RGB", (8, 8), "red").save(output)
+            for enabled in (True, False):
+                with self.subTest(enabled=enabled):
+                    history = root / "history"
+                    worker = CompressionWorker(
+                        [source],
+                        None,
+                        "high",
+                        "high",
+                        "zh",
+                        COMPRESSION_STRINGS["zh"],
+                        skip_compressed=enabled,
+                        compression_history_root=history,
+                    )
+                    with patch(
+                        "pptx_video_compactor_gui.compact_input_path",
+                        return_value={"output_pptx": output},
+                    ) as dispatch:
+                        worker.run()
+                    self.assertEqual(
+                        dispatch.call_args.kwargs["library_root"],
+                        history if enabled else None,
+                    )
+
+    def test_below_threshold_images_keep_original_name(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            source = work / "in.pptx"
+            original = work / "original.jpg"
+            Image.new("RGB", (8, 8), "blue").save(original, "JPEG")
+            with ZipFile(source, "w", ZIP_DEFLATED) as zf:
+                zf.writestr(
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.jpg"/>'
+                    "</Relationships>",
+                )
+                zf.write(original, "ppt/media/image1.jpg")
+            asset = ImageAsset(
+                media_path="ppt/media/image1.jpg",
+                zip_size=original.stat().st_size,
+                status="encoded",
+                quality=50,
+                scale=1.0,
+                quality_status="below_threshold",
+                extracted_path=str(original),
+                output_path=str(original),
+            )
+            out = work / "out.pptx"
+            build_output_pptx(source, out, {}, {asset.media_path: asset})
+            with ZipFile(out) as zf:
+                names = zf.namelist()
+                # below_threshold assets keep the original name and bytes
+                self.assertIn("ppt/media/image1.jpg", names)
+                self.assertFalse([n for n in names if ".dmt-" in n])
 
     def test_document_image_plan_keeps_a_quality_fallback_original(self) -> None:
         asset = ImageAsset(

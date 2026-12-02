@@ -27,8 +27,8 @@ from pptx_output_watermark.ffmpeg_runtime import ensure_binary, run_binary
 from pptx_output_watermark.process_utils import hidden_console_kwargs, run_process
 from pptx_output_watermark.pptx_video_support import VideoAsset, scan_embedded_videos
 from pptx_tools.media_rules import (
+    contextual_import_name,
     fit_media_component,
-    normalize_import_name,
     normalize_media_category,
     safe_media_name,
 )
@@ -589,14 +589,23 @@ def _video_fingerprint(
             hashes.append(f"{bits:016x}")
         if len(hashes) < 4:
             return None
+        has_audio = metadata.get("has_audio")
+        audio_evidence_available = isinstance(has_audio, bool) and not metadata.get(
+            "probe_error"
+        )
         fingerprint: dict[str, Any] = {
             "duration_ms": round(duration * 1000),
             "aspect_ppm": round(width / height * 1_000_000),
             "frames": hashes,
             "luma": luma,
-            "has_audio": bool(metadata.get("has_audio")),
+            "has_audio": bool(has_audio),
+            "audio_fingerprint_status": (
+                "absent"
+                if audio_evidence_available and not has_audio
+                else "unavailable"
+            ),
         }
-        if fingerprint["has_audio"]:
+        if audio_evidence_available and has_audio:
             try:
                 spectrum = work / "audio-spectrum.png"
                 run_binary(
@@ -608,7 +617,7 @@ def _video_fingerprint(
                         "-i",
                         str(path),
                         "-filter_complex",
-                        "[0:a:0]showspectrumpic=s=64x64:legend=disabled:color=channel[v]",
+                        "[0:a:0]showspectrumpic=s=1024x256:legend=disabled:color=intensity:scale=log:fscale=log[v]",
                         "-map",
                         "[v]",
                         "-frames:v",
@@ -634,8 +643,21 @@ def _video_fingerprint(
                         )
                 fingerprint["audio_hash"] = f"{bits:016x}"
                 fingerprint["audio_luma"] = round(sum(pixels) / len(pixels))
+                with Image.open(spectrum) as image:
+                    profile = image.convert("L").resize(
+                        (8, 8), Image.Resampling.LANCZOS
+                    )
+                    fingerprint["audio_profile"] = [
+                        int(value)
+                        for value in (
+                            profile.get_flattened_data()
+                            if hasattr(profile, "get_flattened_data")
+                            else profile.getdata()
+                        )
+                    ]
+                fingerprint["audio_fingerprint_status"] = "present"
             except Exception:
-                fingerprint["has_audio"] = False
+                fingerprint["audio_fingerprint_status"] = "unavailable"
         return fingerprint
     except Exception:
         return None
@@ -648,6 +670,126 @@ def _fingerprint_int(fingerprint: dict[str, Any], key: str) -> int | None:
         return int(fingerprint[key])
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def _audio_fingerprint_status(fingerprint: dict[str, Any]) -> str | None:
+    """Return whether an audio track is confirmed present, absent, or unreadable."""
+    status = fingerprint.get("audio_fingerprint_status")
+    if status is not None:
+        if status not in {"present", "absent", "unavailable"}:
+            return None
+        has_audio = fingerprint.get("has_audio")
+        if not isinstance(has_audio, bool):
+            return None
+        if status == "absent" and has_audio:
+            return None
+        if status == "present" and not has_audio:
+            return None
+        return status
+
+    # Legacy fingerprints predate the explicit status. Infer only unambiguous
+    # cases; anything else must remain a conservative non-match.
+    has_audio = fingerprint.get("has_audio")
+    if not isinstance(has_audio, bool):
+        return None
+    if not has_audio and fingerprint.get("audio_hash") is None:
+        # Old writers also used has_audio=False after spectrum extraction errors.
+        # Only the new explicit status can prove the track was genuinely absent.
+        return "unavailable"
+    if (
+        has_audio
+        and isinstance(fingerprint.get("audio_hash"), str)
+        and isinstance(fingerprint.get("audio_luma"), int)
+    ):
+        return "present"
+    return "unavailable"
+
+
+def _audio_hash_value(fingerprint: dict[str, Any]) -> int | None:
+    value = fingerprint.get("audio_hash")
+    if not isinstance(value, str) or len(value) != 16:
+        return None
+    try:
+        return int(value, 16)
+    except ValueError:
+        return None
+
+
+def _audio_fingerprints_match(
+    first: dict[str, Any],
+    second: dict[str, Any],
+    *,
+    allow_legacy_without_profile: bool = False,
+) -> bool:
+    """Compare confirmed audio evidence without collapsing read failures."""
+    first_status = _audio_fingerprint_status(first)
+    second_status = _audio_fingerprint_status(second)
+    if first_status is None or second_status is None:
+        return False
+    if "unavailable" in {first_status, second_status}:
+        return False
+    if first_status != second_status:
+        return False
+    if first_status == "absent":
+        return True
+
+    first_hash = _audio_hash_value(first)
+    second_hash = _audio_hash_value(second)
+    first_luma = first.get("audio_luma")
+    second_luma = second.get("audio_luma")
+    first_profile = first.get("audio_profile")
+    second_profile = second.get("audio_profile")
+    if (
+        allow_legacy_without_profile
+        and first_profile is None
+        and second_profile is None
+    ):
+        # This is only a candidate shortcut for the cleanup caller, which must
+        # still confirm decoded PCM correlation before accepting a family merge.
+        return (
+            first_hash is not None
+            and second_hash is not None
+            and isinstance(first_luma, int)
+            and not isinstance(first_luma, bool)
+            and 0 <= first_luma <= 255
+            and isinstance(second_luma, int)
+            and not isinstance(second_luma, bool)
+            and 0 <= second_luma <= 255
+            and (first_hash ^ second_hash).bit_count() <= 8
+            and abs(first_luma - second_luma) <= 4
+        )
+    if (
+        first_hash is None
+        or second_hash is None
+        or not isinstance(first_luma, int)
+        or isinstance(first_luma, bool)
+        or not 0 <= first_luma <= 255
+        or not isinstance(second_luma, int)
+        or isinstance(second_luma, bool)
+        or not 0 <= second_luma <= 255
+        or not isinstance(first_profile, list)
+        or not isinstance(second_profile, list)
+        or len(first_profile) != 64
+        or len(second_profile) != 64
+        or not all(
+            isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 255
+            for value in first_profile
+        )
+        or not all(
+            isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 255
+            for value in second_profile
+        )
+    ):
+        return False
+    audio_distance = (first_hash ^ second_hash).bit_count()
+    profile_difference = sum(
+        abs(left - right) for left, right in zip(first_profile, second_profile)
+    ) / len(first_profile)
+    return (
+        audio_distance <= 8
+        and abs(first_luma - second_luma) <= 4
+        and profile_difference <= 5
+    )
 
 
 def _visual_fingerprint_matches(
@@ -667,7 +809,12 @@ def _visual_fingerprint_matches(
     )
 
 
-def _fingerprints_match(first: dict[str, Any], second: dict[str, Any]) -> bool:
+def _fingerprints_match(
+    first: dict[str, Any],
+    second: dict[str, Any],
+    *,
+    allow_legacy_without_profile: bool = False,
+) -> bool:
     # Corrupted or legacy fingerprints must degrade to "no match", never crash
     # and never widen into a false positive.
     try:
@@ -706,20 +853,11 @@ def _fingerprints_match(first: dict[str, Any], second: dict[str, Any]) -> bool:
         if not visual_match:
             return False
 
-        first_audio = first.get("has_audio")
-        second_audio = second.get("has_audio")
-        if first_audio is None and second_audio is None:
-            return True
-        if bool(first_audio) != bool(second_audio):
-            return False
-        if not first_audio:
-            return True
-        first_hash = first.get("audio_hash")
-        second_hash = second.get("audio_hash")
-        if not isinstance(first_hash, str) or not isinstance(second_hash, str):
-            return False
-        audio_distance = (int(first_hash, 16) ^ int(second_hash, 16)).bit_count()
-        return audio_distance <= 13
+        return _audio_fingerprints_match(
+            first,
+            second,
+            allow_legacy_without_profile=allow_legacy_without_profile,
+        )
     except (TypeError, ValueError, AttributeError):
         return False
 
@@ -837,26 +975,16 @@ def _fingerprint_confidence(
             and _visual_fingerprint_matches(distances, luma_differences)
         )
 
-        first_audio = first.get("has_audio")
-        second_audio = second.get("has_audio")
+        first_status = _audio_fingerprint_status(first)
+        second_status = _audio_fingerprint_status(second)
         audio_distance: int | None = None
-        if first_audio is None and second_audio is None:
-            audio_ok = True
-        elif bool(first_audio) != bool(second_audio):
-            audio_ok = False
-        elif not first_audio:
-            audio_ok = True
-        else:
-            first_hash = first.get("audio_hash")
-            second_hash = second.get("audio_hash")
-            if not isinstance(first_hash, str) or not isinstance(second_hash, str):
-                audio_ok = False
-            else:
-                audio_distance = (
-                    int(first_hash, 16) ^ int(second_hash, 16)
-                ).bit_count()
+        if first_status == "present" and second_status == "present":
+            first_hash = _audio_hash_value(first)
+            second_hash = _audio_hash_value(second)
+            if first_hash is not None and second_hash is not None:
+                audio_distance = (first_hash ^ second_hash).bit_count()
                 result["audio_distance"] = audio_distance
-                audio_ok = audio_distance <= 13
+        audio_ok = _audio_fingerprints_match(first, second)
         result["audio_consistent"] = audio_ok
         matched = result["duration_consistent"] and aspect_ok and visual_ok and audio_ok
         result["matched"] = matched
@@ -1717,10 +1845,11 @@ class VideoProject:
                     staged = staging / f"asset-{index}{suffix}"
                     digest = _copy_zip_member(archive, asset.media_path, staged)
                     occurrence = asset.occurrences[0] if asset.occurrences else None
-                    display_name = normalize_import_name(
+                    display_name = contextual_import_name(
                         occurrence.shape_name
                         if occurrence
                         else Path(asset.media_path).stem,
+                        f"{pptx_path.stem}-{Path(occurrence.slide_path).stem if occurrence else 'media'}-video{index}",
                         fallback="video",
                     )
                     family = self.family_by_known_hash(digest)
@@ -2327,12 +2456,11 @@ class VideoProject:
                             if prefer_source_variant
                             else found[1]["id"]
                         )
-                    elif media_path == item["part_path"] and digest in family.get(
-                        "known_hashes", []
-                    ):
-                        # Content-fingerprint imports can associate a deck's
-                        # unchanged encoding without storing another physical
-                        # variant. Preserve the configured restore policy.
+                    elif digest in family.get("known_hashes", []):
+                        # A registered content alias may be associated without
+                        # storing another physical variant. The part path can
+                        # change when a WMV/AVI source is rewritten as MP4.
+                        # Preserve the configured restore policy.
                         original_variant_id = (
                             family["source_variant_id"]
                             if prefer_source_variant
@@ -2470,10 +2598,11 @@ class VideoProject:
                         staged.unlink(missing_ok=True)
                     else:
                         occurrence = asset.occurrences[0] if asset.occurrences else None
-                        display_name = _safe_name(
+                        display_name = contextual_import_name(
                             occurrence.shape_name
                             if occurrence
-                            else Path(asset.media_path).stem
+                            else Path(asset.media_path).stem,
+                            f"{pptx_path.stem}-{Path(occurrence.slide_path).stem if occurrence else 'media'}-video{index}",
                         )
                         family_id = str(uuid.uuid4())
                         variant_id = str(uuid.uuid4())
@@ -3275,7 +3404,11 @@ class VideoProject:
         created = not matches
         if created:
             family_id = str(uuid.uuid4())
-            name = normalize_import_name(source.stem, fallback="video")
+            name = contextual_import_name(
+                source.stem,
+                f"{source.parent.name}-video-{digest[:8]}",
+                fallback="video",
+            )
             family = {
                 "id": family_id,
                 "name": name,
@@ -4247,7 +4380,9 @@ class VideoProject:
                 if find(first["id"]) == find(second["id"]):
                     continue
                 if _fingerprints_match(
-                    fingerprints[first["id"]], fingerprints[second["id"]]
+                    fingerprints[first["id"]],
+                    fingerprints[second["id"]],
+                    allow_legacy_without_profile=True,
                 ) or _named_cleanup_match(
                     first["name"],
                     second["name"],
@@ -4948,7 +5083,11 @@ class VideoProject:
             first_fingerprint
             and second_fingerprint
             and (
-                _fingerprints_match(first_fingerprint, second_fingerprint)
+                _fingerprints_match(
+                    first_fingerprint,
+                    second_fingerprint,
+                    allow_legacy_without_profile=True,
+                )
                 or _named_cleanup_match(
                     first["name"],
                     second["name"],

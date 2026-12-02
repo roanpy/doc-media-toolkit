@@ -21,7 +21,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from pptx_tools.media_rules import normalize_import_name, normalize_media_category
+from pptx_tools.media_rules import contextual_import_name, normalize_media_category
 from pptx_tools.project_lock import project_write_lock
 
 
@@ -607,7 +607,13 @@ class ImageProject:
             "id": str(uuid.uuid4()),
             "sha256": digest,
             "path": relative.as_posix(),
-            "name": normalize_import_name(Path(source_name).stem, fallback=digest[:12]),
+            "name": contextual_import_name(
+                Path(source_name).stem,
+                f"{Path(str(origin.get('source_path', ''))).stem}-{Path(source_name).stem}"
+                if origin.get("member_path")
+                else f"{Path(str(origin.get('source_path', ''))).parent.name}-image-{digest[:8]}",
+                fallback=digest[:12],
+            ),
             "category": "",
             "tags": [],
             "summary": "",

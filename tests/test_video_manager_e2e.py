@@ -772,6 +772,38 @@ class VideoManagerEndToEndTest(unittest.TestCase):
                     mp4_variant["sha256"],
                 )
 
+    def test_adopt_extension_change_with_hash_alias_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            base = root / "base.mp4"
+            make_real_video(base, seconds=2.0)
+            wmv = root / "clip.wmv"
+            make_wmv_video(base, wmv)
+            source = root / "source.pptx"
+            make_wmv_pptx(source, wmv, "Alias source")
+            library = VideoProject.create(root / "library")
+            deck = library.add_deck(source)
+            family = library.family(deck["assets"][0]["family_id"])
+            source_id = family["source_variant_id"]
+            mp4_variant = library.create_unified_version(family["id"])
+            library.activate_variant(mp4_variant["id"])
+            result = library.upgrade_pptx_from_library(
+                source, output_path=root / "upgraded.pptx", incompatible_only=True
+            )
+            source.write_bytes(Path(result["output_pptx"]).read_bytes())
+            # Model an encoding represented by a registered alias, not by a
+            # retained physical variant. No source-library files are touched.
+            family["known_hashes"].append(mp4_variant["sha256"])
+            family["variants"] = [
+                item for item in family["variants"] if item["id"] != mp4_variant["id"]
+            ]
+            family["active_variant_id"] = source_id
+            family["source_variant_id"] = source_id
+            self.assertIsNone(library.find_variant_by_hash(mp4_variant["sha256"]))
+            adopted = library.adopt_upgraded_deck_source(deck["id"], source)
+            self.assertEqual(adopted["assets"][0]["part_path"], "ppt/media/media1.mp4")
+            self.assertEqual(adopted["assets"][0]["original_variant_id"], source_id)
+
     def test_adopt_compact_deck_keeps_high_quality_restore_variant(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
