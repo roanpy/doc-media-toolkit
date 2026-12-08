@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -8,6 +9,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from pptx_output_watermark.libreoffice_runner import resolve_soffice_path
+from pptx_video_compactor import lookup_compression_history
 from xlsx_image_compactor import compact_xlsx
 
 FIXTURE = Path(__file__).parent / "fixtures" / "smart_target_sample.xlsx"
@@ -25,25 +27,45 @@ class XlsxImageCompactorTest(unittest.TestCase):
             root = Path(temp_dir)
             source = copy_fixture(root)
             output = root / "compressed.xlsx"
+            library = root / "library"
+            library.mkdir()
 
             result = compact_xlsx(
                 source,
                 0.25,
                 output=output,
                 validate_render=False,
+                library_root=library,
                 logger=lambda _: None,
             )
 
             self.assertLess(output.stat().st_size, source.stat().st_size)
             with ZipFile(source) as before, ZipFile(output) as after:
-                self.assertEqual(set(before.namelist()), set(after.namelist()))
+                after_names = set(after.namelist())
+                tagged = [name for name in after_names if ".dmt-" in name]
+                self.assertEqual(len(tagged), 1, after_names)
+                self.assertNotIn("xl/media/image.jpg", after_names)
                 for name in before.namelist():
                     if not name.startswith("xl/media/"):
+                        if name.endswith(".rels"):
+                            continue
                         self.assertEqual(before.read(name), after.read(name), name)
                 self.assertNotEqual(
                     before.read("xl/media/image.jpg"),
-                    after.read("xl/media/image.jpg"),
+                    after.read(tagged[0]),
                 )
+                source_hash = hashlib.sha256(
+                    before.read("xl/media/image.jpg")
+                ).hexdigest()
+                compressed_hash = hashlib.sha256(after.read(tagged[0])).hexdigest()
+            self.assertEqual(
+                lookup_compression_history(library, source_hash)["matched_content"],
+                "source",
+            )
+            self.assertEqual(
+                lookup_compression_history(library, compressed_hash)["matched_content"],
+                "compressed",
+            )
             report = json.loads(result["report_path"].read_text(encoding="utf-8"))
             image = report["images"][0]
             self.assertEqual(image["occurrences"][0]["slide_number"], 2)

@@ -45,6 +45,8 @@ class DependencyStatus:
 
 def _needs_pdf_engine(options: ExportOptions) -> bool:
     input_suffix = options.input_path.suffix.lower()
+    if options.output_format == "docx":
+        return False
     if input_suffix == ".pdf":
         return False
     if input_suffix in VIDEO_EXTENSIONS or input_suffix in {

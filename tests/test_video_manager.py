@@ -78,6 +78,7 @@ class BackfillTranscodeTierTest(unittest.TestCase):
         )
 
         self.assertEqual(DEFAULT_BACKFILL_TIER, "best")
+
         self.assertEqual(set(BACKFILL_QUALITY_TIERS), {"best", "high", "balanced"})
         best = BACKFILL_QUALITY_TIERS["best"]
         self.assertEqual(
@@ -771,6 +772,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0" * 16] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             with (
                 patch("pptx_tools.video_manager.probe_video", side_effect=no_probe),
@@ -884,6 +886,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0" * 16] * 5,
                 "luma": [128] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
 
             with (
@@ -1116,6 +1119,7 @@ class VideoProjectTest(unittest.TestCase):
                         "frames": ["0" * 16] * 5,
                         "luma": [120] * 5,
                         "has_audio": False,
+                        "audio_fingerprint_status": "absent",
                     },
                 ),
                 patch(
@@ -1233,6 +1237,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             low = {**no_probe(Path()), "width": 1280, "height": 720}
             high = {**no_probe(Path()), "width": 1920, "height": 1080}
@@ -1286,6 +1291,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             low = {
                 **no_probe(Path()),
@@ -1332,6 +1338,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             high = {**no_probe(Path()), "width": 640, "height": 360}
             low = {**no_probe(Path()), "width": 320, "height": 180}
@@ -1373,6 +1380,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             same = {**no_probe(Path()), "width": 640, "height": 360}
             with (
@@ -1429,6 +1437,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             low = {**no_probe(Path()), "width": 1280, "height": 720}
             high = {**no_probe(Path()), "width": 1920, "height": 1080}
@@ -1477,6 +1486,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0" * 16] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             candidate_fingerprint = {
                 **source_fingerprint,
@@ -1678,6 +1688,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             with (
                 patch("pptx_tools.video_manager.probe_video", return_value=metadata),
@@ -1716,6 +1727,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0" * 16] * 5,
                 "luma": [120] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             with (
                 patch("pptx_tools.video_manager.probe_video", return_value=metadata),
@@ -1749,6 +1761,7 @@ class VideoProjectTest(unittest.TestCase):
                     "frames": [frame] * 5,
                     "luma": [120] * 5,
                     "has_audio": False,
+                    "audio_fingerprint_status": "absent",
                 }
                 for frame in ("0" * 16, "f" * 16, "a" * 16)
             ]
@@ -1794,6 +1807,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["0" * 16] * 5,
                 "luma": [100] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             different_fingerprint = {
                 **source_fingerprint,
@@ -1942,6 +1956,8 @@ class VideoProjectTest(unittest.TestCase):
                 "aspect_ppm": 1_777_778,
                 "frames": ["0123456789abcdef"] * 5,
                 "luma": [120] * 5,
+                "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             candidate = {
                 "id": "first",
@@ -1968,8 +1984,10 @@ class VideoProjectTest(unittest.TestCase):
             audio_fingerprint = {
                 **fingerprint,
                 "has_audio": True,
+                "audio_fingerprint_status": "present",
                 "audio_hash": "0011223344556677",
                 "audio_luma": 80,
+                "audio_profile": [80] * 64,
             }
             candidate["content_fingerprint"] = audio_fingerprint
             self.assertIs(
@@ -1984,6 +2002,7 @@ class VideoProjectTest(unittest.TestCase):
             no_audio = {
                 **fingerprint,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             }
             self.assertIsNone(library.family_by_content_fingerprint(no_audio))
             different_length = {
@@ -2027,6 +2046,7 @@ class VideoProjectTest(unittest.TestCase):
                 "frames": ["zz", "zz", "zz", "zz", "zz"],
                 "luma": [1] * 5,
                 "has_audio": False,
+                "audio_fingerprint_status": "absent",
             },
         ]
         for broken in corrupted:
@@ -2057,14 +2077,17 @@ class VideoProjectTest(unittest.TestCase):
             "frames": ["0000000000000000"] * 5,
             "luma": [100] * 5,
             "has_audio": True,
+            "audio_fingerprint_status": "present",
             "audio_hash": "0000000000000000",
             "audio_luma": 60,
+            "audio_profile": [60] * 64,
         }
         reencoded = {
             **source,
             "frames": [f"{(1 << bits) - 1:016x}" for bits in (6, 2, 3, 5, 4)],
-            "audio_hash": f"{(1 << 13) - 1:016x}",
-            "audio_luma": 113,
+            "audio_hash": f"{(1 << 2) - 1:016x}",
+            "audio_luma": 61,
+            "audio_profile": [61] * 64,
         }
         shifted_frame = {
             **source,
@@ -2073,7 +2096,9 @@ class VideoProjectTest(unittest.TestCase):
         }
         different_audio = {
             **reencoded,
-            "audio_hash": f"{(1 << 14) - 1:016x}",
+            "audio_hash": f"{(1 << 8) - 1:016x}",
+            "audio_luma": 80,
+            "audio_profile": [120] * 64,
         }
 
         self.assertTrue(_fingerprints_match(source, reencoded))
@@ -4093,6 +4118,29 @@ class LibraryCleanupTest(unittest.TestCase):
             )
             # Variants untouched
             self.assertEqual(len(library.families()[0]["variants"]), 2)
+
+
+class InPlaceArtifactCleanupTest(unittest.TestCase):
+    def test_report_is_isolated_without_removing_existing_artifacts(self) -> None:
+        from pptx_video_compactor import compression_report_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            deck = root / "deck.pptx"
+            deck.write_bytes(b"pptx")
+            report = deck.with_suffix(".report.json")
+            report.write_text("{}", encoding="utf-8")
+            markdown = deck.with_suffix(".report.md")
+            markdown.write_text("# report", encoding="utf-8")
+            video_dir = root / f"{deck.stem}_compressed_high_videos"
+            video_dir.mkdir()
+            (video_dir / "clip.mp4").write_bytes(b"video")
+
+            isolated = compression_report_path(deck, root / "task")
+            self.assertEqual(isolated, root / "task" / "deck.report.json")
+            self.assertTrue(report.exists())
+            self.assertTrue(markdown.exists())
+            self.assertTrue(video_dir.exists())
 
 
 if __name__ == "__main__":

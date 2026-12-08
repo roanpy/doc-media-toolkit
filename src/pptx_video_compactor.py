@@ -17,6 +17,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
@@ -285,6 +286,7 @@ class VideoAsset:
     output_path: str = ""
     output_media_path: str = ""
     status: str = "pending"
+    source_sha256: str = ""
     source_ssim: float | None = None
     display_ssim: float | None = None
     applied_threshold: float | None = None
@@ -323,6 +325,7 @@ class ImageAsset:
     quality_status: str = "not_checked"
     quality_reason: str = ""
     metadata_preserved: bool | None = None
+    source_sha256: str = ""
 
 
 @dataclass
@@ -472,6 +475,11 @@ def parse_args() -> argparse.Namespace:
         "--keep-artifacts",
         action="store_true",
         help="Keep diagnostic sidecar artifacts such as compressed video files and report JSON.",
+    )
+    parser.add_argument(
+        "--report-dir",
+        type=Path,
+        help="Write reports and default failure artifacts here instead of beside the source. Use a separate directory per task.",
     )
     parser.add_argument(
         "--dry-run",
@@ -774,10 +782,25 @@ def media_plan_signature(
     return videos + images
 
 
+def compression_report_path(output: Path, report_dir: Path | None = None) -> Path:
+    """Keep CLI reports compatible; GUI callers provide a private task directory."""
+    if report_dir is None:
+        return output.with_suffix(".report.json")
+    directory = Path(report_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"{output.stem}.report.json"
+
+
 def write_target_skip_report(
-    input_path: Path, target_size_mb: float, reason: str
+    input_path: Path,
+    target_size_mb: float,
+    reason: str,
+    *,
+    report_dir: Path | None = None,
 ) -> Path:
-    report_path = input_path.with_name(f"{input_path.stem}.target.report.json")
+    report_path = compression_report_path(
+        input_path.with_name(f"{input_path.stem}.target{input_path.suffix}"), report_dir
+    )
     target = target_report_fields(target_size_mb, input_path)
     target["status"] = "source_already_meets"
     report = {
@@ -1597,12 +1620,138 @@ def image_importance(asset: ImageAsset) -> float:
     )
 
 
+def image_content_quality_floor(asset: ImageAsset) -> int:
+    """Protect content that must remain readable after compression."""
+    if asset.content_type in {"line_art", "screenshot_or_text"}:
+        return 80
+    if asset.content_type == "transparent":
+        return 70
+    return 50
+
+
+def image_scale_floor(
+    asset: ImageAsset,
+    profile_min_scale: float,
+    target_mode: bool,
+) -> float:
+    """Keep display headroom and at least half the source pixels."""
+    if not target_mode:
+        return profile_min_scale
+    width = max(1, asset.width)
+    height = max(1, asset.height)
+    width_ratio = (asset.display_width_px * 2.0) / width
+    height_ratio = (asset.display_height_px * 2.0) / height
+    reserve_floor = max(0.5, min(1.0, max(width_ratio, height_ratio)))
+    return max(profile_min_scale, reserve_floor)
+
+
+def compression_history_path(library_root: Path) -> Path:
+    return Path(library_root) / "compression-history.json"
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def record_compression(
+    library_root: Path | None,
+    source_sha256: str,
+    profile: str,
+    quality: int,
+    scale: float,
+    ssim: float | None,
+    original_bytes: int,
+    compressed_bytes: int,
+    source_deck: str = "",
+    compressed_path: Path | None = None,
+) -> None:
+    """Record source and compressed hashes so either can skip re-encoding."""
+    if library_root is None:
+        return
+    history_file = compression_history_path(library_root)
+    temp_path: Path | None = None
+    try:
+        try:
+            data = json.loads(history_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        try:
+            compressed_sha256 = (
+                file_sha256(compressed_path)
+                if compressed_path is not None and compressed_path.is_file()
+                else ""
+            )
+        except OSError:
+            compressed_sha256 = ""
+        entry = {
+            "profile": profile,
+            "quality": quality,
+            "scale": round(scale, 4),
+            "ssim": round(ssim, 4) if ssim is not None else None,
+            "original_bytes": original_bytes,
+            "compressed_bytes": compressed_bytes,
+            "ratio": round(compressed_bytes / max(1, original_bytes), 4),
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "source_deck": source_deck,
+            "source_sha256": source_sha256,
+            "compressed_sha256": compressed_sha256,
+        }
+        data[source_sha256] = {**entry, "matched_content": "source"}
+        if compressed_sha256:
+            data[compressed_sha256] = {**entry, "matched_content": "compressed"}
+        history_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=history_file.parent,
+            prefix=f".{history_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temp_file:
+            json.dump(data, temp_file, ensure_ascii=False, indent=1)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+            temp_path = Path(temp_file.name)
+        temp_path.replace(history_file)
+    except OSError:
+        pass  # Compression history is best-effort metadata.
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def lookup_compression_history(
+    library_root: Path | None, source_sha256: str
+) -> dict[str, Any] | None:
+    """Return the compression record for source or compressed content."""
+    if library_root is None:
+        return None
+    try:
+        data = json.loads(
+            compression_history_path(library_root).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    entry = data.get(source_sha256)
+    return entry if isinstance(entry, dict) else None
+
+
 def assign_image_plan(
     assets: dict[str, ImageAsset],
     profile: str,
     target_image_bytes: int | None = None,
     *,
     preserve_quality_fallbacks: bool = False,
+    library_root: Path | None = None,
+    skip_compressed: bool | None = None,
 ) -> None:
     rules = IMAGE_QUALITY_RULES.get(profile, IMAGE_QUALITY_RULES["high"])
     base_quality = int(rules["quality"])
@@ -1619,6 +1768,32 @@ def assign_image_plan(
             asset.scale = 1.0
             asset.target_bytes = asset.zip_size
             asset.status = "copy_requested"
+            continue
+        history_enabled = (
+            library_root is not None if skip_compressed is None else skip_compressed
+        )
+        tagged = is_tagged_compressed(asset.media_path)
+        if not asset.source_sha256:
+            try:
+                asset.source_sha256 = file_sha256(Path(asset.extracted_path))
+            except OSError:
+                pass
+        history_hit = (
+            history_enabled
+            and library_root is not None
+            and asset.source_sha256
+            and lookup_compression_history(library_root, asset.source_sha256)
+        )
+        if history_hit or tagged:
+            asset.quality = 100
+            asset.scale = 1.0
+            asset.target_bytes = asset.zip_size
+            asset.status = "copy_requested"
+            asset.reason = (
+                "already compressed (verified in history)"
+                if history_hit
+                else "already compressed (dmt tag)"
+            )
             continue
         if profile == "none":
             asset.quality = 100
@@ -1640,6 +1815,13 @@ def assign_image_plan(
             asset.scale = 1.0
             asset.target_bytes = asset.zip_size
             continue
+        if asset.quality_status == "below_threshold" and asset.extracted_path:
+            asset.quality = 100
+            asset.scale = 1.0
+            asset.target_bytes = asset.zip_size
+            asset.output_path = asset.extracted_path
+            asset.status = "copy_requested"
+            continue
 
         if target_image_bytes is None or pressure >= 1.0:
             quality = base_quality
@@ -1647,18 +1829,34 @@ def assign_image_plan(
         else:
             importance = image_importance(asset)
             effective_pressure = clamp(1.0 - ((1.0 - pressure) / importance), 0.0, 1.0)
-            quality_factor = clamp((effective_pressure - 0.58) / 0.42, 0.0, 1.0)
+            quality_factor = clamp((effective_pressure - 0.12) / 0.88, 0.0, 1.0)
             quality = int(
                 round(min_quality + (base_quality - min_quality) * quality_factor)
             )
-            if profile == "aggressive":
+            content_floor = image_content_quality_floor(asset)
+            if effective_pressure < 0.5:
+                deep_factor = clamp(effective_pressure / 0.5, 0.0, 1.0)
+                quality = int(
+                    round(content_floor + (quality - content_floor) * deep_factor)
+                )
+            else:
+                quality = max(quality, min(base_quality, content_floor))
+            effective_min_scale = image_scale_floor(
+                asset, min_scale, target_image_bytes is not None
+            )
+            if profile == "aggressive" or target_image_bytes is not None:
                 scale_factor = clamp((pressure - 0.70) / 0.30, 0.0, 1.0)
-                scale = min_scale + (1.0 - min_scale) * scale_factor
+                scale = effective_min_scale + (1.0 - effective_min_scale) * scale_factor
             else:
                 scale = 1.0
 
         asset.quality = max(1, min(100, quality))
-        asset.scale = max(min_scale, min(1.0, scale))
+        asset.scale = max(
+            image_scale_floor(asset, min_scale, target_image_bytes is not None)
+            if target_image_bytes is not None
+            else min_scale,
+            min(1.0, scale),
+        )
         estimate_ratio = float(rules["estimate_ratio"])
         scale_ratio = asset.scale * asset.scale
         asset.target_bytes = int(asset.zip_size * estimate_ratio * scale_ratio)
@@ -2140,13 +2338,38 @@ def assign_quality_plan(
     min_height: int,
     profile: str,
     config: RuntimeConfig,
+    skip_compressed: bool = True,
+    library_root: Path | None = None,
 ) -> None:
     preserved_assets = [
         asset for asset in assets.values() if not asset.audio_stream_usable
     ]
     for asset in preserved_assets:
         preserve_original_video_plan(asset)
-    video_list = [asset for asset in assets.values() if asset.audio_stream_usable]
+    for asset in assets.values():
+        if not asset.audio_stream_usable:
+            continue
+        tagged = is_tagged_compressed(asset.media_path)
+        if not asset.source_sha256 and library_root is not None:
+            try:
+                asset.source_sha256 = file_sha256(Path(asset.extracted_path))
+            except OSError:
+                pass
+        history_hit = (
+            skip_compressed
+            and library_root is not None
+            and asset.source_sha256
+            and lookup_compression_history(library_root, asset.source_sha256)
+        )
+        if tagged or history_hit:
+            preserve_original_video_plan(asset)
+            asset.status = "copy_requested"
+            preserved_assets.append(asset)
+    video_list = [
+        asset
+        for asset in assets.values()
+        if asset.audio_stream_usable and asset.status != "copy_requested"
+    ]
     target_video_bytes = max(
         1, target_video_bytes - sum(asset.zip_size for asset in preserved_assets)
     )
@@ -2721,6 +2944,59 @@ def rewrite_relationships(
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def tagged_media_path(asset: ImageAsset) -> str:
+    """Tag successfully compressed images without changing their suffix."""
+    if (
+        asset.output_media_path
+        and asset.output_media_path != asset.media_path
+        and not is_tagged_compressed(asset.output_media_path)
+    ):
+        return asset.output_media_path
+    if asset.status in {"encoded", "reused"} and asset.quality_status == "passed":
+        stem, suffix = posixpath.splitext(asset.media_path)
+        tag = f"dmt-{asset.quality}-s{asset.scale:.2f}".replace(".", "_")
+        return f"{stem}.{tag}{suffix}"
+    return asset.media_path
+
+
+def unique_tagged_media_path(asset: ImageAsset, reserved_paths: set[str]) -> str:
+    """Avoid replacing another package member when adding a compression tag."""
+    candidate = tagged_media_path(asset)
+    if candidate == asset.media_path or not is_tagged_compressed(candidate):
+        return candidate
+    if candidate not in reserved_paths:
+        return candidate
+    stem, suffix = posixpath.splitext(candidate)
+    base_stem, marker = stem.split(".dmt-", 1)
+    index = 1
+    while True:
+        alternative = f"{base_stem}_compact{index}.dmt-{marker}{suffix}"
+        if alternative not in reserved_paths:
+            return alternative
+        index += 1
+
+
+def tagged_video_path(asset: VideoAsset) -> str:
+    """Return the output media path, tagging compressed videos."""
+    if asset.output_media_path and asset.output_media_path != asset.media_path:
+        return asset.output_media_path
+    if asset.status in {"encoded", "encoded_gpu", "reused"}:
+        stem, suffix = posixpath.splitext(asset.media_path)
+        height = asset.selected_height or asset.height
+        return f"{stem}.dmt-{height}p{suffix}"
+    return asset.media_path
+
+
+def is_tagged_compressed(media_path: str) -> bool:
+    """Recognize only markers written by this application."""
+    return bool(
+        re.search(
+            r"\.dmt-(?:\d{1,3}-s\d+_\d{2}|\d+p)(?=\.[^.]+$)",
+            posixpath.basename(media_path),
+        )
+    )
+
+
 def build_output_pptx(
     input_pptx: Path,
     output_pptx: Path,
@@ -2737,6 +3013,11 @@ def build_output_pptx(
 
     with ZipFile(input_pptx, "r") as source_zip:
         for asset in video_assets.values():
+            if asset.quality_status == "below_threshold" and asset.extracted_path:
+                asset.output_path = asset.extracted_path
+                asset.output_media_path = asset.media_path
+                asset.target_bytes = asset.zip_size
+                asset.status = "copied"
             output_media_path = asset.output_media_path or asset.media_path
             replacements[output_media_path] = Path(asset.output_path)
             try:
@@ -2750,13 +3031,30 @@ def build_output_pptx(
                 remove_paths.add(asset.media_path)
 
         for asset in image_assets.values():
-            replacements[asset.media_path] = Path(asset.output_path)
+            if asset.quality_status == "below_threshold" and asset.extracted_path:
+                asset.output_path = asset.extracted_path
+                asset.output_media_path = asset.media_path
+                asset.target_bytes = asset.zip_size
+                asset.status = "copied"
+            output_media_path = asset.output_media_path or asset.media_path
+            if output_media_path == asset.media_path and asset.status in {
+                "encoded",
+                "reused",
+            }:
+                output_media_path = unique_tagged_media_path(
+                    asset, set(source_zip.namelist()) | set(replacements)
+                )
+                asset.output_media_path = output_media_path
+            replacements[output_media_path] = Path(asset.output_path)
             try:
-                replacement_infos[asset.media_path] = source_zip.getinfo(
+                replacement_infos[output_media_path] = source_zip.getinfo(
                     asset.media_path
                 )
             except KeyError:
                 pass
+            if output_media_path != asset.media_path:
+                relationship_path_map[asset.media_path] = output_media_path
+                remove_paths.add(asset.media_path)
 
     patch_output_pptx(
         input_pptx,
@@ -3302,6 +3600,8 @@ def compact_pptx(
     progress_callback: ProgressCallback | None = None,
     cancel_callback: CancelCallback | None = None,
     asset_pre_encoded: dict[str, str] | None = None,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
 ) -> dict[str, Any]:
     video_profile = getattr(args, "profile", "high") or "high"
     image_profile = getattr(args, "image_profile", "high") or "high"
@@ -3330,7 +3630,12 @@ def compact_pptx(
             f"({source_size_mb:.2f} MB); skipped."
         )
         logger(reason)
-        skip_report_path = write_target_skip_report(input_pptx, target_size_mb, reason)
+        skip_report_path = write_target_skip_report(
+            input_pptx,
+            target_size_mb,
+            reason,
+            report_dir=getattr(args, "report_dir", None),
+        )
         if progress_callback is not None:
             progress_callback(1, 1, "目标大小不小于源文件，已跳过")
         return {
@@ -3374,7 +3679,11 @@ def compact_pptx(
             )
         )
     )
-    artifact_report_path = output_pptx.with_suffix(".report.json")
+    artifact_report_path = compression_report_path(
+        output_pptx, getattr(args, "report_dir", None)
+    )
+    if getattr(args, "report_dir", None) is not None and args.video_output_dir is None:
+        artifact_video_output_dir = Path(args.report_dir) / "videos"
     report_path: Path | None = None
     assets: dict[str, VideoAsset] | None = None
     image_assets: dict[str, ImageAsset] | None = None
@@ -3471,6 +3780,8 @@ def compact_pptx(
                         args.min_height,
                         video_profile,
                         runtime_config,
+                        skip_compressed=skip_compressed,
+                        library_root=library_root,
                     )
                     for asset in assets.values():
                         asset.target_fps = profile_target_fps(asset, video_profile)
@@ -3483,6 +3794,7 @@ def compact_pptx(
                 image_assets,
                 image_profile,
                 max(1, target_image_budget) if image_assets else None,
+                library_root=library_root if skip_compressed else None,
             )
             return video_budget
 
@@ -3512,7 +3824,11 @@ def compact_pptx(
                     )
                 else:
                     assign_video_copy_plan(assets, asset_pre_encoded)
-            assign_image_plan(image_assets, image_profile)
+            assign_image_plan(
+                image_assets,
+                image_profile,
+                library_root=library_root if skip_compressed else None,
+            )
         for asset in assets.values():
             if asset.status not in {"copy_requested", "reuse_requested"}:
                 asset.status = "would_copy" if should_copy(asset) else "planned"
@@ -3703,6 +4019,50 @@ def compact_pptx(
         if args.keep_artifacts and published_video_dir is not None:
             logger(f"Compressed videos: {published_video_dir}")
 
+        if library_root is not None:
+            for asset in image_assets.values():
+                output_path = Path(asset.output_path)
+                if (
+                    asset.quality_status == "passed"
+                    and asset.status in {"encoded", "reused"}
+                    and output_path.is_file()
+                ):
+                    if not asset.source_sha256:
+                        asset.source_sha256 = file_sha256(Path(asset.extracted_path))
+                    record_compression(
+                        library_root,
+                        asset.source_sha256,
+                        image_profile,
+                        asset.quality,
+                        asset.scale,
+                        asset.source_ssim,
+                        asset.zip_size,
+                        output_path.stat().st_size,
+                        source_deck=input_pptx.name,
+                        compressed_path=output_path,
+                    )
+            for asset in assets.values():
+                output_path = Path(asset.output_path)
+                if (
+                    asset.quality_status == "passed"
+                    and asset.status in {"encoded", "encoded_gpu", "reused"}
+                    and output_path.is_file()
+                ):
+                    if not asset.source_sha256:
+                        asset.source_sha256 = file_sha256(Path(asset.extracted_path))
+                    record_compression(
+                        library_root,
+                        asset.source_sha256,
+                        video_profile,
+                        asset.selected_height or asset.height,
+                        1.0,
+                        asset.source_ssim,
+                        asset.zip_size,
+                        output_path.stat().st_size,
+                        source_deck=input_pptx.name,
+                        compressed_path=output_path,
+                    )
+
         return {
             "input_pptx": input_pptx,
             "output_pptx": output_pptx,
@@ -3746,6 +4106,8 @@ def compact_standalone_video(
     logger: Logger = print,
     progress_callback: ProgressCallback | None = None,
     cancel_callback: CancelCallback | None = None,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
 ) -> dict[str, Any]:
     video_profile = getattr(args, "profile", "high") or "high"
     input_path = Path(args.input_pptx).expanduser().resolve()
@@ -3762,7 +4124,12 @@ def compact_standalone_video(
             f"({source_size_mb:.2f} MB); skipped."
         )
         logger(reason)
-        skip_report_path = write_target_skip_report(input_path, target_size_mb, reason)
+        skip_report_path = write_target_skip_report(
+            input_path,
+            target_size_mb,
+            reason,
+            report_dir=getattr(args, "report_dir", None),
+        )
         if progress_callback is not None:
             progress_callback(1, 1, "目标大小不小于源文件，已跳过")
         return {
@@ -3791,7 +4158,9 @@ def compact_standalone_video(
     if output_path.suffix.lower() != expected_suffix:
         output_path = output_path.with_suffix(expected_suffix)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact_report_path = output_path.with_suffix(".report.json")
+    artifact_report_path = compression_report_path(
+        output_path, getattr(args, "report_dir", None)
+    )
 
     if video_profile == "none" and not target_mode:
         shutil.copy2(input_path, output_path)
@@ -3981,6 +4350,8 @@ def compact_standalone_video(
                 args.min_height,
                 video_profile,
                 runtime_config,
+                skip_compressed=skip_compressed,
+                library_root=library_root,
             )
             asset.target_fps = profile_target_fps(asset, video_profile)
         elif video_profile == "none":
@@ -4077,6 +4448,8 @@ def compact_standalone_video(
                     args.min_height,
                     video_profile,
                     runtime_config,
+                    skip_compressed=skip_compressed,
+                    library_root=library_root,
                 )
                 asset.target_fps = profile_target_fps(asset, video_profile)
                 if media_plan_signature(asset_map, {}) == previous_plan:
@@ -4104,6 +4477,25 @@ def compact_standalone_video(
         logger("")
         logger(f"Output media: {output_path}")
         logger(f"Report: {artifact_report_path}")
+        if (
+            library_root is not None
+            and asset.quality_status == "passed"
+            and asset.status in {"encoded", "encoded_gpu"}
+        ):
+            if not asset.source_sha256:
+                asset.source_sha256 = file_sha256(input_path)
+            record_compression(
+                library_root,
+                asset.source_sha256,
+                video_profile,
+                asset.selected_height or asset.height,
+                1.0,
+                asset.source_ssim,
+                source_size_bytes,
+                output_path.stat().st_size,
+                source_deck=input_path.name,
+                compressed_path=output_path,
+            )
         return {
             "input_pptx": input_path,
             "output_pptx": output_path,
@@ -4121,6 +4513,8 @@ def compact_standalone_image(
     logger: Logger = print,
     progress_callback: ProgressCallback | None = None,
     cancel_callback: CancelCallback | None = None,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
 ) -> dict[str, Any]:
     del cancel_callback
     image_profile = getattr(args, "image_profile", "high") or "high"
@@ -4138,7 +4532,12 @@ def compact_standalone_image(
             f"({source_size_mb:.2f} MB); skipped."
         )
         logger(reason)
-        skip_report_path = write_target_skip_report(input_path, target_size_mb, reason)
+        skip_report_path = write_target_skip_report(
+            input_path,
+            target_size_mb,
+            reason,
+            report_dir=getattr(args, "report_dir", None),
+        )
         if progress_callback is not None:
             progress_callback(1, 1, "目标大小不小于源文件，已跳过")
         return {
@@ -4166,7 +4565,9 @@ def compact_standalone_image(
     if output_path.suffix.lower() != input_path.suffix.lower():
         output_path = output_path.with_suffix(input_path.suffix.lower())
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    artifact_report_path = output_path.with_suffix(".report.json")
+    artifact_report_path = compression_report_path(
+        output_path, getattr(args, "report_dir", None)
+    )
 
     if image_profile == "none" and not target_mode:
         shutil.copy2(input_path, output_path)
@@ -4234,10 +4635,37 @@ def compact_standalone_image(
             raise SystemExit(f"Cannot read image: {exc}") from exc
 
         asset_map = {asset.media_path: asset}
+        if skip_compressed and library_root is not None:
+            asset.source_sha256 = file_sha256(input_path)
+            if lookup_compression_history(library_root, asset.source_sha256):
+                shutil.copy2(input_path, output_path)
+                asset.output_path = str(output_path)
+                asset.status = "copied"
+                asset.reason = "already compressed (verified in history)"
+                write_standalone_report(
+                    artifact_report_path,
+                    input_path,
+                    output_path,
+                    image_asset=asset,
+                    target_size_mb=target_size_mb,
+                )
+                if progress_callback is not None:
+                    progress_callback(1, 1, "已压缩过，跳过重新压缩")
+                logger(f"Output media: {output_path}")
+                logger(f"Report: {artifact_report_path}")
+                return {
+                    "input_pptx": input_path,
+                    "output_pptx": output_path,
+                    "report_path": artifact_report_path,
+                    "video_output_dir": None,
+                    "skipped": False,
+                }
         assign_image_plan(
             asset_map,
             image_profile,
             mb_to_bytes(target_size_mb) if target_mode else None,
+            library_root=library_root,
+            skip_compressed=skip_compressed,
         )
         if progress_callback is not None:
             progress_callback(0, 1, "正在处理图片 1/1")
@@ -4285,7 +4713,13 @@ def compact_standalone_image(
                 correction_rounds += attempt_kind == "correction"
                 giveback_used |= attempt_kind == "quality_giveback"
                 previous_plan = media_plan_signature({}, asset_map)
-                assign_image_plan(asset_map, image_profile, media_budget)
+                assign_image_plan(
+                    asset_map,
+                    image_profile,
+                    media_budget,
+                    library_root=library_root,
+                    skip_compressed=skip_compressed,
+                )
                 if media_plan_signature({}, asset_map) == previous_plan:
                     logger("Target capacity retry skipped: media plan is unchanged")
                     break
@@ -4315,6 +4749,25 @@ def compact_standalone_image(
         logger("")
         logger(f"Output media: {output_path}")
         logger(f"Report: {artifact_report_path}")
+        if (
+            library_root is not None
+            and asset.quality_status == "passed"
+            and asset.status == "encoded"
+        ):
+            if not asset.source_sha256:
+                asset.source_sha256 = file_sha256(input_path)
+            record_compression(
+                library_root,
+                asset.source_sha256,
+                image_profile,
+                asset.quality,
+                asset.scale,
+                asset.source_ssim,
+                source_size_bytes,
+                output_path.stat().st_size,
+                source_deck=input_path.name,
+                compressed_path=output_path,
+            )
         return {
             "input_pptx": input_path,
             "output_pptx": output_path,
@@ -4341,6 +4794,8 @@ def _compact_document_backend(
     args: argparse.Namespace,
     logger: Logger,
     cancel_callback: CancelCallback | None,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
 ) -> dict[str, Any]:
     """Route DOCX/XLSX/PDF inputs to their image-compactor backends.
 
@@ -4368,17 +4823,21 @@ def _compact_document_backend(
         if forced
         else None
     )
-    result = compact_func(
-        source,
-        args.target_size_mb,
-        output=args.output,
-        image_profile=args.image_profile,
-        image_ssim_threshold=args.image_ssim_threshold,
-        forced=forced,
-        safe_output=safe_output,
-        confirm_forced=forced,
-        logger=logger,
-    )
+    backend_kwargs = {
+        "output": args.output,
+        "image_profile": args.image_profile,
+        "image_ssim_threshold": args.image_ssim_threshold,
+        "forced": forced,
+        "safe_output": safe_output,
+        "confirm_forced": forced,
+        "logger": logger,
+    }
+    if func_name != "compact_pdf":
+        backend_kwargs["library_root"] = library_root
+        backend_kwargs["skip_compressed"] = skip_compressed
+    if getattr(args, "report_dir", None) is not None:
+        backend_kwargs["report_dir"] = args.report_dir
+    result = compact_func(source, args.target_size_mb, **backend_kwargs)
     skipped = bool(result.get("skipped"))
     return {
         "input_pptx": result["input"],
@@ -4395,6 +4854,8 @@ def compact_input_path(
     progress_callback: ProgressCallback | None = None,
     cancel_callback: CancelCallback | None = None,
     asset_pre_encoded: dict[str, str] | None = None,
+    library_root: Path | None = None,
+    skip_compressed: bool = True,
 ) -> dict[str, Any]:
     input_path = Path(args.input_pptx).expanduser().resolve()
     if input_path.suffix.lower() == ".pptx":
@@ -4404,6 +4865,8 @@ def compact_input_path(
             progress_callback=progress_callback,
             cancel_callback=cancel_callback,
             asset_pre_encoded=asset_pre_encoded,
+            library_root=library_root,
+            skip_compressed=skip_compressed,
         )
     if is_supported_standalone_video(input_path):
         return compact_standalone_video(
@@ -4411,6 +4874,8 @@ def compact_input_path(
             logger=logger,
             progress_callback=progress_callback,
             cancel_callback=cancel_callback,
+            library_root=library_root,
+            skip_compressed=skip_compressed,
         )
     if is_supported_standalone_image(input_path):
         return compact_standalone_image(
@@ -4418,6 +4883,8 @@ def compact_input_path(
             logger=logger,
             progress_callback=progress_callback,
             cancel_callback=cancel_callback,
+            library_root=library_root,
+            skip_compressed=skip_compressed,
         )
     if input_path.suffix.lower() in _DOCUMENT_BACKEND_SUFFIXES:
         return _compact_document_backend(
@@ -4425,6 +4892,8 @@ def compact_input_path(
             args,
             logger=logger,
             cancel_callback=cancel_callback,
+            library_root=library_root,
+            skip_compressed=skip_compressed,
         )
     raise SystemExit(
         f"Unsupported input file type: {input_path.suffix or input_path.name}"

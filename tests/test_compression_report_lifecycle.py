@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings
+
+from pptx_video_compactor import compression_report_path, write_target_skip_report
+from pptx_video_compactor_gui import CompressionWorker, MainWindow, STRINGS
+
+
+class ReportLifecycleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        settings_dir = tempfile.TemporaryDirectory(prefix="dmt-test-settings-")
+        self.addCleanup(settings_dir.cleanup)
+        settings = QSettings(
+            str(Path(settings_dir.name) / "test.ini"), QSettings.Format.IniFormat
+        )
+        setting_patch = patch(
+            "pptx_video_compactor_gui.app_settings", return_value=settings
+        )
+        setting_patch.start()
+        self.addCleanup(setting_patch.stop)
+
+    def worker(self, sources, **kwargs):
+        worker = CompressionWorker(
+            sources, 10, "high", "none", "en", STRINGS["en"], **kwargs
+        )
+        if worker._owned_reports is not None:
+            self.addCleanup(worker._owned_reports.cleanup)
+        return worker
+
+    def test_all_document_skip_reports_are_isolated(self):
+        from pptx_video_compactor import compact_input_path
+        from pptx_video_compactor_gui import build_namespace
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for suffix in (".docx", ".docm", ".xlsx", ".xlsm", ".pdf"):
+                with self.subTest(suffix=suffix):
+                    source = root / f"source{suffix}"
+                    if suffix == ".pdf":
+                        writer = PdfWriter()
+                        writer.add_blank_page(width=100, height=100)
+                        writer.write(source)
+                    else:
+                        with ZipFile(source, "w") as archive:
+                            archive.writestr("test.xml", "<test/>")
+                    task = root / suffix.lstrip(".")
+                    result = compact_input_path(
+                        build_namespace(source, 10, "high", "high", report_dir=task),
+                        logger=lambda _: None,
+                    )
+                    self.assertTrue(result["skipped"])
+                    self.assertTrue(result["report_path"].is_relative_to(task))
+                    self.assertFalse(
+                        source.with_name("source.target.report.json").exists()
+                    )
+
+    def test_failure_diagnostic_videos_remain_in_task_directory(self):
+        from pptx_video_compactor import compact_input_path
+        from pptx_video_compactor_gui import build_namespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "deck.pptx"
+            source.write_bytes(b"test")
+            task = root / "private-task"
+            args = build_namespace(source, None, "high", "none", report_dir=task)
+            with (
+                patch(
+                    "pptx_video_compactor.parse_pptx_assets",
+                    side_effect=RuntimeError("parse failed"),
+                ),
+                patch("pptx_video_compactor.publish_artifacts") as publish,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "parse failed"):
+                    compact_input_path(args)
+            self.assertEqual(publish.call_args.args[1], task / "videos")
+            self.assertFalse((root / "deck_compressed_high_videos").exists())
+
+    def test_skip_preserves_existing_reports_and_media_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "deck.pptx"
+            source.write_bytes(b"test")
+            report = source.with_suffix(".report.json")
+            report.write_text("user report")
+            media = root / "deck_compressed_high_videos"
+            media.mkdir()
+            sentinel = media / "user.mp4"
+            sentinel.write_bytes(b"user media")
+            worker = self.worker([source])
+            # Exercise the real target-size short circuit, not a mocked result.
+            outcomes = []
+            worker.finished.connect(
+                lambda results, failures, *_: outcomes.append((results, failures))
+            )
+            worker.run()
+            self.assertFalse(outcomes[0][1])
+            self.assertTrue(outcomes[0][0][0][3])
+            self.assertEqual(sentinel.read_bytes(), b"user media")
+            self.assertEqual(report.read_text(), "user report")
+            self.assertFalse((root / "deck.target.report.json").exists())
+            self.assertTrue(list(worker.report_root.rglob("*.report.json")))
+
+    def test_batch_reports_never_appear_beside_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sources = [root / "a.mp4", root / "b.png"]
+            for source in sources:
+                source.write_bytes(b"small")
+            worker = self.worker(sources)
+            worker.run()
+            self.assertEqual(set(root.iterdir()), set(sources))
+            self.assertEqual(
+                len(list(worker.report_root.glob("compression_batch_*.md"))), 1
+            )
+            self.assertEqual(len(list(worker.report_root.rglob("*.report.json"))), 2)
+
+    def test_failure_does_not_touch_existing_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "deck.pptx"
+            source.write_bytes(b"original")
+            report = source.with_suffix(".report.md")
+            report.write_text("original report")
+            worker = self.worker([source])
+            with patch(
+                "pptx_video_compactor_gui.compact_input_path",
+                side_effect=RuntimeError("failed"),
+            ):
+                worker.run()
+            self.assertEqual(source.read_bytes(), b"original")
+            self.assertEqual(report.read_text(), "original report")
+
+    def test_overwrite_preserves_audit_snapshot_and_report_until_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "deck.pptx"
+            source.write_bytes(b"original bytes")
+            with patch("pptx_video_compactor_gui.detect_language", return_value="en"):
+                window = MainWindow()
+            worker = self.worker(
+                [source],
+                overwrite_original=True,
+                report_root=Path(window._report_session.name),
+            )
+            worker.report_ready.connect(window.on_report_ready)
+
+            def compress(args, **kwargs):
+                source.write_bytes(b"compressed bytes")
+                report = compression_report_path(source, args.report_dir)
+                report.write_text(json.dumps({"output_pptx": str(source)}))
+                return {"output_pptx": source, "report_path": report}
+
+            try:
+                with patch(
+                    "pptx_video_compactor_gui.compact_input_path", side_effect=compress
+                ):
+                    worker.run()
+                report = window.report_for_output(source)
+                snapshot = window.audit_sources[source]
+                self.assertEqual(snapshot.read_bytes(), b"original bytes")
+                self.assertTrue(report.is_file())
+                self.assertFalse(source.with_suffix(".report.json").exists())
+                self.assertEqual(source.read_bytes(), b"compressed bytes")
+            finally:
+                window.close()
+            self.assertFalse(report.exists())
+            self.assertFalse(snapshot.exists())
+
+    def test_close_never_deletes_legacy_sidecar_or_symlink_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            external = root / "deck.report.json"
+            external.write_text("user report")
+            with patch("pptx_video_compactor_gui.detect_language", return_value="en"):
+                window = MainWindow()
+            try:
+                window.remember_report_path(root / "deck.pptx")
+                window.cleanup_report_path(external)
+                link = Path(window._report_session.name) / "linked.report.json"
+                try:
+                    link.symlink_to(external)
+                except OSError:
+                    pass  # Windows may require elevated symlink permission.
+                else:
+                    window.cleanup_report_path(link)
+                self.assertEqual(external.read_text(), "user report")
+            finally:
+                window.close()
+            self.assertTrue(external.exists())
+
+    def test_cli_report_path_remains_compatible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "deck.pptx"
+            source.write_bytes(b"test")
+            self.assertEqual(
+                compression_report_path(source), source.with_suffix(".report.json")
+            )
+            self.assertEqual(
+                write_target_skip_report(source, 10, "skip"),
+                source.with_name("deck.target.report.json"),
+            )
+
+    def test_quality_audit_uses_snapshot_not_overwritten_input(self):
+        from pptx_quality_audit import AuditResult, QualityAuditWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original, current = root / "original.pptx", root / "deck.pptx"
+            for deck, payload in ((original, b"original"), (current, b"compressed")):
+                with ZipFile(deck, "w") as archive:
+                    archive.writestr("ppt/media/video.mp4", payload)
+            report = root / "report.json"
+            report.write_text(
+                json.dumps(
+                    {
+                        "output_pptx": str(current),
+                        "videos": [
+                            {"media_path": "ppt/media/video.mp4", "status": "encoded"}
+                        ],
+                    }
+                )
+            )
+            worker = QualityAuditWorker(
+                current, current, report, original_source=original
+            )
+
+            def evaluate(asset, original_dir, compressed_dir):
+                self.assertEqual(
+                    (original_dir / asset["media_path"]).read_bytes(), b"original"
+                )
+                self.assertEqual(
+                    (compressed_dir / asset["media_path"]).read_bytes(), b"compressed"
+                )
+                return AuditResult(asset["media_path"], 0.96, True, "success")
+
+            results = []
+            worker.finished.connect(results.extend)
+            with patch.object(worker, "_evaluate_single", side_effect=evaluate):
+                worker.run()
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0].status, "success")

@@ -27,7 +27,7 @@ Doc Media Toolkit is built for that workflow:
 - Audit visual quality after compression and re-encode below-threshold assets at a higher tier instead of optimizing size blindly.
 - Archive video and image assets from documents, deduplicate exact content, preserve source/version relationships, and safely restore higher-quality media.
 - Optionally use a compatible AI model to organize, rename, classify, and tag video and image assets. Vision-capable models can analyze confirmed previews, while every result remains a reviewable suggestion.
-- Create image-based PPTX files with text or image watermarks, including watermarking and reinserting embedded videos.
+- Create image-based PPTX files with text or image watermarks, watermark and reinsert embedded videos, or watermark Word images in place while preserving the DOCX layout.
 - Accept DOCX, PDF, XLSX, standalone images, and standalone videos as supporting formats in the same document-media workflow.
 
 ## Key capabilities
@@ -37,7 +37,7 @@ Doc Media Toolkit is built for that workflow:
 | Size-aware compression | PPTX-first target sizing, independent video/image presets, CPU/GPU strategies, SSIM quality audits, and tiered optimization |
 | Video and image libraries | Document media archiving, SHA-256 deduplication, conservative version matching, source tracking, and safe media restoration |
 | AI-assisted organization | Optional naming, category, tag, and merge-candidate suggestions; previews are sent only when vision is supported and explicitly enabled |
-| Watermark export | Batch PDF/PPTX/image/video output, text or image watermarks, image-based PPTX, and embedded-video watermark reinsertion |
+| Watermark export | Batch PDF/PPTX/DOCX/image/video output, text or image watermarks, layout-preserving Word image watermarks, image-based PPTX, and embedded-video watermark reinsertion |
 | Local-first safety | Save-as by default; similarity, AI, merge, and cleanup decisions require review, with recoverable quarantine before deletion |
 
 This is not a general-purpose video or image editor. Its media features exist to reduce document size, preserve playable delivery, and manage document assets.

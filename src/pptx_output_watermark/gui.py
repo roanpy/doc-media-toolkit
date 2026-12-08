@@ -254,12 +254,14 @@ STRINGS = {
         "output_format_label": "格式",
         "output_format_pdf": "PDF",
         "output_format_pptx": "PPTX",
+        "output_format_docx": "DOCX 图片",
         "output_format_source": "原格式",
         "output_mode_label": "形式",
         "output_mode_editable": "可编辑",
         "output_mode_image": "图片化",
         "output_mode_not_applicable": "不适用",
         "output_format_document_locked_hint": "当前选中文档固定输出为 PDF。",
+        "output_format_word_hint": "PDF 按整页加水印；DOCX 图片仅处理内嵌图片，保留 Word 布局。",
         "output_format_media_locked_hint": "当前选中图片/视频固定按原格式或 MP4 输出。",
         "media_mode_locked_hint": "独立图片/视频不使用“形式”设置；按原格式或 MP4 输出。",
         "media_quality_locked_hint": "独立图片会影响 JPG / WEBP 输出质量；PNG 保持原格式。独立视频会按 原 / 高 / 平衡 / 低 四档重编码并加水印。",
@@ -278,6 +280,7 @@ STRINGS = {
         "watermark_image_width": "图片宽",
         "watermark_image_missing_title": "缺少水印图片",
         "watermark_image_missing_body": "图片水印模式需要先选择或拖入图片。",
+        "word_watermark_required_body": "DOCX 图片模式需要开启水印，并选择文字或图片水印。",
         "watermark_preset": "模板",
         "watermark_preset_hint": "模板说明",
         "watermark_text_placeholder": "例如：企业专属，注意保密",
@@ -357,7 +360,7 @@ STRINGS = {
         "help_title": "使用说明",
         "help_body": (
             "1. 左侧可批量加入 DOCX / PDF / PPTX，也可直接加入 PNG / JPG / WEBP / MP4 / MOV 等独立媒体文件。\n"
-            "2. DOCX / PDF 只能导出为 PDF；混合队列里即使全局选择 PPTX，这两类文件也会按你选定的形式导出为 PDF。\n"
+            "2. PDF 只能导出为 PDF。仅含 DOCX 的队列可选择 DOCX 图片，给内嵌图片加水印并保留 Word 布局；混合队列中的 DOCX 仍导出 PDF。\n"
             "3. 独立图片按原格式输出；独立视频会在加水印后输出为原容器格式或 MP4。\n"
             "4. 图片清晰度只影响图片化 PDF / 图片化 PPTX；可编辑 PDF / 可编辑 PPTX 会尽量保留原始图片与文档结构。\n"
             "5. 右下预览只展示前几页或媒体首帧，用来确认文字或图片水印效果，不代表视频可播放。\n"
@@ -380,6 +383,7 @@ STRINGS = {
         "stage_exporting_editable_pptx": "正在导出编辑版 PPTX",
         "stage_converting_pdf": "正在转换源文档为 PDF",
         "stage_exporting_editable_pdf": "正在生成可编辑 PDF",
+        "stage_watermarking_word_images": "正在处理 Word 内嵌图片",
         "stage_rendering_images": "正在渲染图片页",
         "stage_building_image_pdf": "正在构建图片型 PDF",
         "stage_building_image_pptx": "正在构建图片型 PPTX",
@@ -421,12 +425,14 @@ STRINGS = {
         "output_format_label": "Format",
         "output_format_pdf": "PDF",
         "output_format_pptx": "PPTX",
+        "output_format_docx": "DOCX Images",
         "output_format_source": "Source",
         "output_mode_label": "Mode",
         "output_mode_editable": "Editable",
         "output_mode_image": "Image",
         "output_mode_not_applicable": "N/A",
         "output_format_document_locked_hint": "The current document is fixed to PDF output.",
+        "output_format_word_hint": "PDF watermarks whole pages. DOCX Images watermarks embedded pictures while preserving the Word layout.",
         "output_format_media_locked_hint": "The current image/video is fixed to source format or MP4 output.",
         "media_mode_locked_hint": "Standalone images and videos do not use the mode setting; they export in source format or MP4.",
         "media_quality_locked_hint": "Standalone images use this for JPG / WEBP output quality while PNG keeps its source format. Standalone videos re-encode with watermark using Original / High / Balanced / Low.",
@@ -445,6 +451,7 @@ STRINGS = {
         "watermark_image_width": "Image width",
         "watermark_image_missing_title": "Missing watermark image",
         "watermark_image_missing_body": "Image watermark mode needs an image first.",
+        "word_watermark_required_body": "DOCX Images mode requires a text or image watermark.",
         "watermark_preset": "Preset",
         "watermark_preset_hint": "Preset note",
         "watermark_text_placeholder": "Example: Company Confidential",
@@ -524,7 +531,7 @@ STRINGS = {
         "help_title": "How to use",
         "help_body": (
             "1. Add DOCX, PDF, PPTX, or standalone image/video files on the left.\n"
-            "2. DOCX and PDF can only export to PDF. In mixed queues, they still export as PDF even if the global format is PPTX.\n"
+            "2. PDF always exports as PDF. A DOCX-only queue can use DOCX Images to watermark embedded pictures while preserving the Word layout. DOCX files in mixed queues still export as PDF.\n"
             "3. Standalone images export in their original format. Standalone videos export as the original container when possible, otherwise MP4.\n"
             "4. Image quality only affects image-based PDF / image-based PPTX. Editable PDF / editable PPTX keep original document structure and source images where possible.\n"
             "5. The preview only renders the first few pages or the first media frame to verify watermark placement.\n"
@@ -547,6 +554,7 @@ STRINGS = {
         "stage_exporting_editable_pptx": "Building editable PPTX",
         "stage_converting_pdf": "Converting source document to PDF",
         "stage_exporting_editable_pdf": "Building editable PDF",
+        "stage_watermarking_word_images": "Watermarking embedded Word images",
         "stage_rendering_images": "Rendering page images",
         "stage_building_image_pdf": "Building image PDF",
         "stage_building_image_pptx": "Building image PPTX",
@@ -1360,6 +1368,7 @@ class ExportWorker(QObject):
             stage_percent = {
                 "Exporting editable PPTX": 20,
                 "Exporting editable PDF": 65,
+                "Watermarking embedded Word images": 55,
                 "Rendering PDF pages to images": 75,
                 "Building image-based PDF": 92,
                 "Building image-based PPTX": 92,
@@ -1376,6 +1385,9 @@ class ExportWorker(QObject):
         mapping = {
             "Exporting editable PPTX": self.text["stage_exporting_editable_pptx"],
             "Exporting editable PDF": self.text["stage_exporting_editable_pdf"],
+            "Watermarking embedded Word images": self.text[
+                "stage_watermarking_word_images"
+            ],
             "Rendering PDF pages to images": self.text["stage_rendering_images"],
             "Building image-based PDF": self.text["stage_building_image_pdf"],
             "Building image-based PPTX": self.text["stage_building_image_pptx"],
@@ -1469,7 +1481,37 @@ class PreviewWorker(QObject):
                     )
                     created_source = source
 
-            if self.settings.watermark_enabled:
+            if (
+                self.settings.output_format == "docx"
+                and self.settings.watermark_enabled
+            ):
+                preview_root = create_runtime_temp_dir(
+                    "pptx_output_watermark_preview_docx_",
+                    purpose="preview_docx_image_watermark",
+                )
+                preview_docx = preview_root / "watermarked.docx"
+                options = self.settings.export_options(self.input_path)
+                options.output_path = preview_docx
+                export_document(options, logger=lambda _: None)
+                preview_pdf = convert_document_to_pdf(preview_docx, timeout_seconds=900)
+                try:
+                    rendered = batch_render_pdf_slides(
+                        preview_pdf,
+                        num_slides=min(source.total_pages, PREVIEW_PAGE_LIMIT),
+                        output_dir=preview_root / "preview",
+                        dpi=96,
+                        jpeg_quality=78,
+                        max_edge=1600,
+                        max_pixels=1_800_000,
+                    )
+                    preview_paths = [rendered[idx] for idx in sorted(rendered)]
+                finally:
+                    preview_pdf.unlink(missing_ok=True)
+                    try:
+                        preview_pdf.parent.rmdir()
+                    except OSError:
+                        pass
+            elif self.settings.watermark_enabled:
                 preview_root = create_runtime_temp_dir(
                     "pptx_output_watermark_preview_overlay_",
                     purpose="preview_overlay_pages",
@@ -1695,6 +1737,7 @@ class MainWindow(QMainWindow):
         self.output_format_select.view().setObjectName("comboPopup")
         self.output_format_select.addItem(self.text["output_format_pdf"], "pdf")
         self.output_format_select.addItem(self.text["output_format_pptx"], "pptx")
+        self.output_format_select.addItem(self.text["output_format_docx"], "docx")
         self.output_format_select.addItem(self.text["output_format_source"], "source")
         self.output_format_select.setMinimumHeight(top_control_height)
         self.output_format_select.setMinimumContentsLength(2)
@@ -1720,6 +1763,7 @@ class MainWindow(QMainWindow):
         self.output_mode_select.currentIndexChanged.connect(self.on_settings_changed)
         self._primary_context_lock = False
         self._preferred_output_format = "pdf"
+        self._preferred_word_output_format = "pdf"
         self._preferred_output_mode = "editable"
 
         dpi_label = QLabel(self.text["image_dpi"])
@@ -3508,6 +3552,10 @@ class MainWindow(QMainWindow):
         if source_paths:
             if any(item.suffix.lower() == ".pptx" for item in source_paths):
                 return "pptx"
+            if source_paths and all(
+                item.suffix.lower() == ".docx" for item in source_paths
+            ):
+                return "word"
             if any(item.suffix.lower() in (".docx", ".pdf") for item in source_paths):
                 return "document"
             if any(
@@ -3521,6 +3569,8 @@ class MainWindow(QMainWindow):
         suffix = probe.suffix.lower()
         if suffix == ".pptx":
             return "pptx"
+        if suffix == ".docx":
+            return "word"
         if suffix in (".docx", ".pdf"):
             return "document"
         if suffix in (*IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS):
@@ -3564,6 +3614,8 @@ class MainWindow(QMainWindow):
                     else self._preferred_output_mode
                 )
                 return "pdf", output_mode
+            if context_kind == "word":
+                return self.word_primary_values(current_format, current_mode)
             return "source", self._preferred_output_mode
 
         if context_kind == "pptx":
@@ -3585,7 +3637,26 @@ class MainWindow(QMainWindow):
                 else self._preferred_output_mode
             )
             return "pdf", output_mode
+        if context_kind == "word":
+            return self.word_primary_values(current_format, current_mode)
         return "source", self._preferred_output_mode
+
+    def word_primary_values(
+        self, current_format: str, current_mode: str
+    ) -> tuple[str, str]:
+        output_format = (
+            current_format
+            if current_format in {"pdf", "docx"}
+            else self._preferred_word_output_format
+        )
+        if output_format == "docx":
+            return "docx", "editable"
+        output_mode = (
+            current_mode
+            if current_mode in {"editable", "image"}
+            else self._preferred_output_mode
+        )
+        return "pdf", output_mode
 
     def sync_primary_preferences_from_controls(self) -> None:
         if self._primary_context_lock:
@@ -3595,10 +3666,12 @@ class MainWindow(QMainWindow):
         current_mode = self.output_mode_select.currentData()
         if context_kind == "pptx" and current_format in {"pdf", "pptx"}:
             self._preferred_output_format = current_format
-        if context_kind in {"pptx", "document"} and current_mode in {
-            "editable",
-            "image",
-        }:
+        if context_kind == "word" and current_format in {"pdf", "docx"}:
+            self._preferred_word_output_format = current_format
+        if (
+            context_kind in {"pptx", "document"}
+            or (context_kind == "word" and current_format == "pdf")
+        ) and current_mode in {"editable", "image"}:
             self._preferred_output_mode = current_mode
 
     def queue_primary_values(
@@ -3618,6 +3691,13 @@ class MainWindow(QMainWindow):
         )
         if context_kind == "pptx":
             return preferred_format, preferred_mode
+        if context_kind == "word":
+            word_format = (
+                self._preferred_word_output_format
+                if self._preferred_word_output_format in {"pdf", "docx"}
+                else "pdf"
+            )
+            return word_format, preferred_mode if word_format == "pdf" else "editable"
         if context_kind == "document":
             return "pdf", preferred_mode
         return "source", preferred_mode
@@ -4530,16 +4610,16 @@ class MainWindow(QMainWindow):
         actual_format = self.effective_output_format_for_path(
             path, requested_output_format
         ).upper()
-        if path.suffix.lower() in (
-            ".docx",
-            ".pdf",
-            *IMAGE_EXTENSIONS,
-            *VIDEO_EXTENSIONS,
+        if path.suffix.lower() == ".pdf" or (
+            path.suffix.lower() == ".docx" and actual_format == "PDF"
         ):
             actual_format = self.text["output_format_fixed"].format(
                 format=actual_format
             )
         if path.suffix.lower() in (*IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS):
+            actual_format = self.text["output_format_fixed"].format(
+                format=actual_format
+            )
             return actual_format
         return f"{actual_format} · {output_mode}"
 
@@ -4578,13 +4658,21 @@ class MainWindow(QMainWindow):
             self.output_format_select, "pptx", context_kind == "pptx"
         )
         self.set_combo_item_enabled(
+            self.output_format_select, "docx", context_kind == "word"
+        )
+        self.set_combo_item_enabled(
             self.output_format_select, "source", context_kind == "media"
         )
         self.set_combo_item_enabled(
-            self.output_mode_select, "editable", context_kind in {"pptx", "document"}
+            self.output_mode_select,
+            "editable",
+            context_kind in {"pptx", "document", "word"},
         )
         self.set_combo_item_enabled(
-            self.output_mode_select, "image", context_kind in {"pptx", "document"}
+            self.output_mode_select,
+            "image",
+            context_kind in {"pptx", "document"}
+            or (context_kind == "word" and self._preferred_word_output_format == "pdf"),
         )
         self.set_combo_item_enabled(
             self.output_mode_select, "na", context_kind == "media"
@@ -4620,6 +4708,40 @@ class MainWindow(QMainWindow):
                 self.output_mode_select.setDisabled(self.is_running)
                 self.output_format_select.setToolTip("")
                 self.output_mode_select.setToolTip("")
+            elif context_kind == "word":
+                target_format = (
+                    self._preferred_word_output_format
+                    if self._preferred_word_output_format in {"pdf", "docx"}
+                    else "pdf"
+                )
+                target_mode = (
+                    self._preferred_output_mode
+                    if target_format == "pdf"
+                    and self._preferred_output_mode in {"editable", "image"}
+                    else "editable"
+                )
+                format_idx = self.output_format_select.findData(target_format)
+                mode_idx = self.output_mode_select.findData(target_mode)
+                if format_idx >= 0:
+                    blocker = QSignalBlocker(self.output_format_select)
+                    self.output_format_select.setCurrentIndex(format_idx)
+                    del blocker
+                if mode_idx >= 0:
+                    blocker = QSignalBlocker(self.output_mode_select)
+                    self.output_mode_select.setCurrentIndex(mode_idx)
+                    del blocker
+                self.output_format_select.setDisabled(self.is_running)
+                self.output_format_select.setToolTip(
+                    self.text["output_format_word_hint"]
+                )
+                self.output_mode_select.setDisabled(
+                    self.is_running or target_format == "docx"
+                )
+                self.output_mode_select.setToolTip(
+                    self.text["output_format_word_hint"]
+                    if target_format == "docx"
+                    else ""
+                )
             elif context_kind == "document":
                 format_idx = self.output_format_select.findData("pdf")
                 target_mode = (
@@ -4882,6 +5004,12 @@ class MainWindow(QMainWindow):
             self.show_dialog(
                 self.text["watermark_image_missing_title"],
                 self.text["watermark_image_missing_body"],
+            )
+            return
+        if settings.output_format == "docx" and not settings.watermark_enabled:
+            self.show_dialog(
+                self.text["watermark_enable"],
+                self.text["word_watermark_required_body"],
             )
             return
         self.event_log.setPlainText(

@@ -60,6 +60,8 @@ def _render_limits_for_dpi(dpi: int) -> tuple[int, int]:
 def default_output_path(input_path: Path, output_format: str, output_mode: str) -> Path:
     if is_standalone_image_input(input_path) or is_standalone_video_input(input_path):
         return input_path.with_name(f"{input_path.stem}_watermarked.{output_format}")
+    if output_format == "docx":
+        return input_path.with_name(f"{input_path.stem}_images_watermarked.docx")
     suffix = f"_{output_mode}_watermarked.{output_format}"
     return input_path.with_name(f"{input_path.stem}{suffix}")
 
@@ -72,7 +74,14 @@ def effective_output_format(input_path: Path, requested_output_format: str) -> s
         if source_suffix in MP4_CONTAINER_EXTENSIONS:
             return source_suffix.lstrip(".")
         return "mp4"
-    return requested_output_format if input_path.suffix.lower() == ".pptx" else "pdf"
+    if input_path.suffix.lower() == ".pptx" and requested_output_format in {
+        "pdf",
+        "pptx",
+    }:
+        return requested_output_format
+    if input_path.suffix.lower() == ".docx" and requested_output_format == "docx":
+        return "docx"
+    return "pdf"
 
 
 def _copy_to_final(src: Path, dst: Path) -> Path:
@@ -291,6 +300,23 @@ def export_document(
     artifacts = ExportArtifacts()
 
     try:
+        if resolved_output_format == "docx":
+            if input_path.suffix.lower() != ".docx":
+                raise ValueError("DOCX image watermarking requires a DOCX input")
+            if not options.watermark.enabled:
+                raise ValueError(
+                    "DOCX image watermarking requires an enabled watermark"
+                )
+            from .docx_image_watermark import watermark_docx_images
+
+            logger("Watermarking embedded Word images")
+            watermark_docx_images(
+                input_path,
+                output_path,
+                options.watermark,
+                logger=logger,
+            )
+            return output_path
         if is_image:
             logger("Exporting standalone image")
             return _export_standalone_image(input_path, output_path, options=options)

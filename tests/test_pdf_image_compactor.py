@@ -115,6 +115,26 @@ def make_bilevel_scan(path: Path) -> None:
 
 
 class PdfImageCompactorTest(unittest.TestCase):
+    def test_structure_validation_rejects_unrelated_metadata_changes(self) -> None:
+        import pikepdf
+
+        from pdf_image_compactor import _validate_structure
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.pdf"
+            changed = root / "changed.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=72, height=72)
+            with source.open("wb") as stream:
+                writer.write(stream)
+            with pikepdf.open(source) as document:
+                with document.open_metadata(set_pikepdf_as_editor=False) as metadata:
+                    metadata["dc:title"] = "unrelated metadata change"
+                document.save(changed)
+            with self.assertRaisesRegex(RuntimeError, "XMP metadata changed"):
+                _validate_structure(source, changed)
+
     @unittest.skipUnless(
         all(shutil.which(binary) for binary in ("ffmpeg", "pdfimages", "pdftocairo")),
         "requires FFmpeg and Poppler",
