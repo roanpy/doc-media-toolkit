@@ -19,7 +19,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Export DOCX/PDF/PPTX with optional watermarking, or watermark "
-            "standalone image/video files directly. DOCX/PDF output is always PDF; "
+            "standalone image/video files directly. DOCX can output PDF or keep "
+            "DOCX while watermarking embedded images; PDF output is always PDF; "
             "PPTX can output PDF or PPTX; standalone media keeps its native output type."
         )
     )
@@ -30,9 +31,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--output-format",
-        choices=["pptx", "pdf"],
+        choices=["pptx", "pdf", "docx"],
         default="pptx",
-        help="Output format",
+        help="Output format. docx watermarks embedded Word images without page conversion.",
     )
     parser.add_argument(
         "--output-mode",

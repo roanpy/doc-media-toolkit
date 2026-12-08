@@ -4,7 +4,9 @@
 
 `Doc Media Toolkit`（中文界面名：`文档媒体工具箱`）是一个统一的文档媒体处理与资产管理应用，把水印导出、动态压缩、PPTX 视频资产管理和文档图片资产管理整合到同一个代码仓库、桌面应用和统一 CLI 里；开发安装后的 Python 命令仍保留为 `pptx-tools`：
 
-- `文档及媒体水印导出`：批量处理 `.docx` / `.pdf` / `.pptx`，也支持独立图片和视频。DOCX/PDF 导出为 PDF；PPTX 可导出为 PDF/PPTX；独立图片按原格式导出，独立视频按原容器或 MP4 导出。支持可编辑/图片化模式、水印文字/图片、字体补齐、图片清晰度、视频回贴。
+- `文档及媒体水印导出`：批量处理 `.docx` / `.pdf` / `.pptx`，也支持独立图片和视频。DOCX 可导出为带整页水印的 PDF，也可选择 `DOCX 图片`，只给内嵌图片加水印并输出保留原文档结构的 DOCX；PDF 导出为 PDF，PPTX 可导出为 PDF/PPTX。支持可编辑/图片化模式、水印文字/图片、字体补齐、图片清晰度、视频回贴。
+
+DOCX 内嵌图片水印会保持图片像素尺寸、文件扩展名以及文档 XML 和关系不变，因此不会重排文字、表格、裁剪、旋转或浮动位置。同一媒体多处引用时统一处理。不支持的矢量图、损坏图片或动画格式会跳过并写入日志；数字签名文档会拒绝修改。该功能直接处理 DOCX 包，不依赖 LibreOffice，但页面预览仍使用已有渲染引擎。
 - `文档及媒体动态压缩`：核心场景是按质量底线优化 PPTX 容量；独立图片/视频和 DOCX/PDF/XLSX 文档是附带输入，可拖入或添加到同一队列并共用设置，不单设专业压缩接口。视频按显示面积、复用次数、时长和码率分配预算；图片结合显示面积与本地内容分类处理。DOCX/PDF/XLSX 仅压缩内嵌图片，必须显式填写目标容量（MB）且图片预设不能为"不压缩"；PDF 需要 Poppler，DOCX/XLSX 渲染校验需要 LibreOffice/Pages，缺失时拒绝发布未验证输出。
 - `PPTX 视频资产库`：从 PPTX 归档唯一高清源并登记形状关联，按 SHA-256 精确去重，并对不同编码版做保守内容匹配；压缩版 PPTX 保留可播放的低体积 MP4，需要时从视频库高清替换。
 - `文档图片资产库`：归档独立图片以及 PPTX、DOCX、数字版 PDF 实际引用的内嵌图片，按 SHA-256 精确去重；相似图、命名和分类只给出审核建议，当前不做图片回填。
@@ -86,6 +88,7 @@ pptx-tools compact [媒体压缩参数...]
 
 ```bash
 pptx-tools watermark input.docx --output-format pdf --output-mode editable --watermark-text "企业专属，注意保密"
+pptx-tools watermark input.docx --output-format docx --watermark --watermark-text "企业专属，注意保密"
 pptx-tools compact input.pptx --profile high --image-profile high
 pptx-tools compact input.docx --target-size-mb 8 --image-profile high
 pptx-tools compact input.pdf --target-size-mb 12 --image-profile balanced

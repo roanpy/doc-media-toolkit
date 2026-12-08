@@ -192,7 +192,7 @@ HELP_SECTIONS = {
             "文档及媒体水印导出",
             """
             <h2>文档及媒体水印导出</h2>
-            <p>用于把 DOCX / PDF / PPTX 批量导出为 PDF，或把 PPTX 导出为 PDF / PPTX，并按需要添加文字/图片水印。</p>
+            <p>用于把 DOCX / PDF / PPTX 批量导出为 PDF，把 PPTX 导出为 PDF / PPTX，或只给 DOCX 内嵌图片加水印并保留 Word 布局。</p>
             <h3>常用流程</h3>
             <ol>
               <li>拖入或点击添加 DOCX / PDF / PPTX，可一次处理多个文件。</li>
@@ -329,7 +329,7 @@ HELP_SECTIONS = {
             "Document & Media Watermark Export",
             """
             <h2>Document &amp; Media Watermark Export</h2>
-            <p>Batch export DOCX / PDF / PPTX to PDF, or export PPTX to PDF / PPTX with optional text or image watermarks.</p>
+            <p>Batch export DOCX / PDF / PPTX to PDF, export PPTX to PDF / PPTX, or watermark only embedded DOCX images while preserving the Word layout.</p>
             <h3>Workflow</h3>
             <ol>
               <li>Drop or add one or more DOCX, PDF, or PPTX files.</li>
