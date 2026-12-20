@@ -14,9 +14,13 @@ _ACTIVE_PROCESSES_LOCK = threading.Lock()
 
 
 def start_process(args, **kwargs) -> subprocess.Popen:
+    if isinstance(args, (str, bytes)):
+        raise TypeError("managed processes require an argument sequence")
+    if kwargs.pop("shell", False):
+        raise ValueError("managed processes do not allow shell execution")
     if os.name != "nt":
         kwargs.setdefault("start_new_session", True)
-    process = subprocess.Popen(args, **kwargs)
+    process = subprocess.Popen(args, shell=False, **kwargs)
     with _ACTIVE_PROCESSES_LOCK:
         _ACTIVE_PROCESSES[process] = threading.get_ident()
     return process
