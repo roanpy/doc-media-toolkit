@@ -7,7 +7,7 @@ name = "doc-media-toolkit"
 dynamic = ["version"]
 description = "Privacy-first desktop and CLI toolkit for watermarking, size-aware document media compression, and asset management."
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 license = "MIT"
 license-files = [
   "LICENSE",

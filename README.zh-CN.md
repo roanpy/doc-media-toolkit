@@ -8,7 +8,7 @@
   [![源码状态：稳定](https://img.shields.io/badge/source-stable-brightgreen.svg)](#项目状态)
   [![二进制包：门禁中](https://img.shields.io/badge/binaries-signing%20%26%20license%20gated-orange.svg)](docs/INSTALL.zh-CN.md)
   [![Version 0.2.4](https://img.shields.io/badge/version-0.2.4-2563eb.svg)](src/pptx_tools/__init__.py)
-  [![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+  [![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11--3.13-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
   [![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#快速开始)
   [![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 </div>

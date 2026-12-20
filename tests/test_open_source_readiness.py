@@ -151,6 +151,23 @@ class OpenSourceReadinessTest(unittest.TestCase):
                     ):
                         self.assertEqual(detector(), "en")
 
+    def test_python_support_floor_matches_ci_and_public_docs(self) -> None:
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('requires-python = ">=3.11,<3.14"', metadata)
+        self.assertNotIn('python: "3.10"', workflow)
+        for version in ("3.11", "3.12", "3.13"):
+            with self.subTest(version=version):
+                self.assertIn(f'python: "{version}"', workflow)
+        for name in ("README.md", "README.zh-CN.md"):
+            with self.subTest(readme=name):
+                self.assertIn(
+                    "Python 3.11–3.13",
+                    (ROOT / name).read_text(encoding="utf-8"),
+                )
+
     def test_public_readmes_show_current_version(self) -> None:
         self.assertEqual(__version__, "0.2.4")
         for name in ("README.md", "README.zh-CN.md"):
