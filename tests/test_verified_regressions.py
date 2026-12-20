@@ -47,7 +47,10 @@ from pptx_output_watermark.gui import (
     StyledDialog as WatermarkStyledDialog,
 )
 from pptx_output_watermark.models import WatermarkOptions
-from pptx_output_watermark.process_utils import run_process, terminate_active_processes
+from pptx_output_watermark.process_utils import (
+    run_process,
+    terminate_active_processes,
+)
 from pptx_output_watermark.pptx_video_support import (
     VideoTranscodeProfile,
     _ffmpeg_progress_seconds,
@@ -2965,6 +2968,12 @@ class DesktopLifecycleTest(unittest.TestCase):
             )
             dialog.close()
         parent.close()
+
+    def test_managed_process_runner_rejects_shell_commands(self) -> None:
+        with self.assertRaises(TypeError):
+            run_process("python -c 'print(1)'")
+        with self.assertRaises(ValueError):
+            run_process([sys.executable, "-c", "print(1)"], shell=True)
 
     def test_active_child_process_is_terminated_cooperatively(self) -> None:
         errors = []

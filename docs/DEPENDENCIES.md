@@ -4,6 +4,12 @@ The default installation represents the complete desktop product. It intentional
 
 默认安装代表完整桌面产品，主动安装四个工作区真实需要的全部 Python 依赖，避免用户拖入已声明支持的文件后才发现缺少 extra。目前不单独发布“仅 CLI”或按功能拆分的安装包。
 
+## Python support / Python 支持范围
+
+The project supports Python 3.11–3.13. Pillow 13.0.0 contains the security fixes required by the current dependency review and drops Python 3.10, which reached end-of-life in October 2026. Keeping Python 3.10 would leave the lockfile on vulnerable Pillow 12.3.0, so the minimum supported version is now 3.11. See the [Pillow 13.0.0 release notes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html).
+
+项目支持 Python 3.11–3.13。Pillow 13.0.0 包含本次依赖审查所需的安全修复，并停止支持已于 2026 年 10 月结束维护的 Python 3.10。继续支持 Python 3.10 会使锁文件保留有漏洞的 Pillow 12.3.0，因此最低版本提升至 3.11。详见 [Pillow 13.0.0 发布说明](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)。
+
 ## Direct runtime dependencies / 直接运行时依赖
 
 | Dependency | Required for | Decision |
