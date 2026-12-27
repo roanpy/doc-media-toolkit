@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QThread, Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -23,16 +23,17 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
-    QSplitter,
     QSpinBox,
+    QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from pptx_tools.manager_i18n import tr
+from pptx_tools.appearance import apply_sheet
 from pptx_tools.image_manager import ImageProject
+from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
@@ -40,7 +41,6 @@ from pptx_tools.ui_theme import (
     format_user_file_size,
     install_control_help,
 )
-
 
 IMAGE_MANAGER_STYLESHEET = (
     MEDIA_MANAGER_STYLESHEET
@@ -76,7 +76,7 @@ class MetadataDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("编辑图片信息"))
         self.setMinimumWidth(460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.name_input = QLineEdit(str(asset.get("name") or ""))
@@ -122,7 +122,7 @@ class ImportPreviewDialog(QDialog):
         self.setWindowTitle(tr("预览待入库图片"))
         self.resize(860, 560)
         self.setMinimumSize(700, 460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         self.records: list[dict] = []
 
         layout = QVBoxLayout(self)
@@ -217,7 +217,7 @@ class SimilarImageReviewDialog(QDialog):
         self.setWindowTitle(tr("核对相似图片"))
         self.resize(760, 520)
         self.setMinimumSize(680, 460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         hint = QLabel(
             f"{tr('代码相似分 ')}{score:.1f}{tr('。请查看两张图片后决定；')}"
@@ -283,7 +283,7 @@ class PendingImageCleanupDialog(QDialog):
         self.setWindowTitle(tr("图片待清理目录"))
         self.resize(820, 500)
         self.setMinimumSize(680, 420)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         self.summary = QLabel()
         self.summary.setObjectName("dialogSummary")
@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 760)
         self.setMinimumSize(900, 600)
         self.setAcceptDrops(True)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         self._build_ui()
         install_control_help(self)
         last_project = toolkit_settings().value("image_manager/last_project", "", str)
@@ -758,6 +758,8 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel(tr("状态与日志 · 等待开始"))
         self.status_label.setObjectName("projectPath")
         root.addWidget(self.status_label)
+        self.content_widget = central
+        central.installEventFilter(self)
         self.setCentralWidget(central)
         self.refresh_views()
 
@@ -1243,11 +1245,16 @@ class MainWindow(QMainWindow):
         except Exception:
             return QPixmap()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self.update_responsive_layout(event.size().width())
-        if self.selected_asset() is not None:
-            self.refresh_detail()
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        # The shell takes the central widget; the original window no longer resizes.
+        if (
+            watched is getattr(self, "content_widget", None)
+            and event.type() == QEvent.Resize
+        ):
+            self.update_responsive_layout(event.size().width())
+            if self.selected_asset() is not None:
+                self.refresh_detail()
+        return super().eventFilter(watched, event)
 
     def edit_selected(self) -> None:
         asset = self.selected_asset()

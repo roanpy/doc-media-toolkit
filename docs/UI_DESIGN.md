@@ -26,7 +26,7 @@ screenshots.
 
 ## 2. Design Principles
 
-1. Keep the current dark navy and orange identity.
+1. Keep the navy default and offer a light theme with the same restrained orange accent.
 2. Give the primary work object the most space:
    - preview for watermark export;
    - file/result list for compression;
@@ -45,6 +45,11 @@ screenshots.
 ## 3. Visual Tokens
 
 ### 3.1 Colors
+
+Use the sun/moon control in the header for an immediate switch. Store the choice
+in `ui/appearance`. Resolve these dark tokens through `pptx_tools.appearance` for
+light mode; preserve the original stylesheet for a reversible switch. Do not
+recolor media, watermark swatches or the selected sample background.
 
 | Token | Value | Usage |
 | --- | --- | --- |
@@ -143,7 +148,7 @@ All four main pages use the same header.
 - Center: four equal-width, checkable icon-and-label buttons. Keep the full
   workspace name and native shortcut in the tooltip. Support arrow keys,
   Home/End, number keys and visible focus.
-- Right: settings and help buttons.
+- Right: appearance, settings and help buttons.
 - Active tab: orange label on a subtly tinted rounded rectangle.
 - Inactive tabs: muted text. Truncate title metadata with an ellipsis and
   preserve the full text in the tooltip.

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zipfile import ZipFile, ZipInfo
 
+from defusedxml import ElementTree as SafeET
 from PIL import (
     Image,
     ImageChops,
@@ -31,7 +32,6 @@ from PIL import (
     PngImagePlugin,
     UnidentifiedImageError,
 )
-from defusedxml import ElementTree as SafeET
 
 from pptx_output_watermark.process_utils import (
     finish_process,
@@ -39,7 +39,7 @@ from pptx_output_watermark.process_utils import (
     start_process,
     terminate_process,
 )
-
+from pptx_output_watermark.runtime_temp import register_runtime_dir
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -558,8 +558,8 @@ def run(
     )
     try:
         if progress_callback is not None and duration_sec > 0.0 and process.stdout:
-            import threading
             import re
+            import threading
 
             time_re = re.compile(r"out_time_us=(\d+)")
 
@@ -694,6 +694,15 @@ def quality_variant_output_path(path: Path, quality_mode: str) -> Path:
 
 def runtime_temp_prefix(prefix: str) -> str:
     return f"{prefix}experimental_" if is_experimental_runtime() else prefix
+
+
+def _compression_work_dir(args: argparse.Namespace, prefix: str) -> Path:
+    if args.work_dir:
+        return args.work_dir.expanduser().resolve()
+    directory = Path(tempfile.mkdtemp(prefix=runtime_temp_prefix(prefix)))
+    if not args.keep_work_dir:
+        register_runtime_dir(directory, purpose="compression")
+    return directory
 
 
 def dynamic_package_reserve_bytes(target_total_bytes: int, non_media_bytes: int) -> int:
@@ -3660,11 +3669,7 @@ def compact_pptx(
         output_pptx = quality_variant_output_path(
             output_pptx, getattr(args, "quality_mode", "safe")
         )
-    work_dir = (
-        args.work_dir.expanduser().resolve()
-        if args.work_dir
-        else Path(tempfile.mkdtemp(prefix=runtime_temp_prefix("pptx_compact_")))
-    )
+    work_dir = _compression_work_dir(args, "pptx_compact_")
     work_dir.mkdir(parents=True, exist_ok=True)
     video_output_dir = work_dir / "compressed_videos"
     video_output_dir.mkdir(parents=True, exist_ok=True)
@@ -4258,11 +4263,7 @@ def compact_standalone_video(
     ensure_binary("ffmpeg")
     ensure_binary("ffprobe")
     runtime_config = load_runtime_config(args.config, video_profile)
-    work_dir = (
-        args.work_dir.expanduser().resolve()
-        if args.work_dir
-        else Path(tempfile.mkdtemp(prefix=runtime_temp_prefix("pptx_compact_media_")))
-    )
+    work_dir = _compression_work_dir(args, "pptx_compact_media_")
     work_dir.mkdir(parents=True, exist_ok=True)
     output_dir = work_dir / "compressed_videos"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -4608,11 +4609,7 @@ def compact_standalone_image(
             "skipped": False,
         }
 
-    work_dir = (
-        args.work_dir.expanduser().resolve()
-        if args.work_dir
-        else Path(tempfile.mkdtemp(prefix=runtime_temp_prefix("pptx_compact_image_")))
-    )
+    work_dir = _compression_work_dir(args, "pptx_compact_image_")
     work_dir.mkdir(parents=True, exist_ok=True)
     output_dir = work_dir / "compressed_images"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -4947,11 +4944,7 @@ def compact_failed_assets_into_output(
         ensure_binary("ffmpeg")
     runtime_config = load_runtime_config(args.config, video_profile)
 
-    work_dir = (
-        args.work_dir.expanduser().resolve()
-        if args.work_dir
-        else Path(tempfile.mkdtemp(prefix=runtime_temp_prefix("pptx_compact_")))
-    )
+    work_dir = _compression_work_dir(args, "pptx_compact_")
     work_dir.mkdir(parents=True, exist_ok=True)
     video_output_dir = work_dir / "compressed_videos"
     image_output_dir = work_dir / "compressed_images"

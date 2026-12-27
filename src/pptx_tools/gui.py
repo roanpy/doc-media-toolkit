@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import sys
 import os
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,14 +11,13 @@ from PySide6.QtCore import (
     QObject,
     QSettings,
     QSize,
+    Qt,
     QThread,
     QTimer,
-    Qt,
     Signal,
     Slot,
 )
 from PySide6.QtGui import (
-    QColor,
     QIcon,
     QKeySequence,
     QPainter,
@@ -30,14 +29,14 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
     QApplication,
+    QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QCheckBox,
     QFileDialog,
     QFormLayout,
     QFrame,
-    QButtonGroup,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -58,6 +57,15 @@ from PySide6.QtWidgets import (
 from pptx_output_watermark.process_utils import terminate_active_processes
 from pptx_tools import __version__
 from pptx_tools.app_logging import configure_app_logging
+from pptx_tools.appearance import (
+    apply_sheet,
+    is_light,
+    navigation_icon,
+    set_appearance,
+    source_sheet,
+    themed_sheet,
+    ui_color,
+)
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.manager_i18n import set_language
 from pptx_tools.preferences import toolkit_settings
@@ -120,7 +128,7 @@ STRINGS = {
         "watermark_help_title": "文档及媒体水印导出说明",
         "watermark_help_body": (
             "1. 拖入或添加一个或多个 DOCX / PDF / PPTX 文件。\n"
-            "2. DOCX / PDF 只能导出为 PDF；混合队列里即使全局选择 PPTX，也会按当前形式导出为 PDF。\n"
+            "2. 单独添加 DOCX 时，可选“DOCX 图片”只给内嵌图片加水印；如需整页水印，请选 PDF。\n"
             "3. 图片清晰度只作用于图片化 PDF / 图片化 PPTX；可编辑模式尽量保留原始图片与文档结构。\n"
             "4. 图片型 PPTX 可开启视频回贴；正式签名包将内置固定源码构建的 FFmpeg 8.1.2。\n"
             "5. Windows 按文件类型优先使用 PowerPoint/Word/WPS 导出 PDF，失败后再使用 LibreOffice；macOS 中 PPTX 可用 Keynote 兜底，DOCX 可用 Pages 兜底。\n"
@@ -162,7 +170,7 @@ STRINGS = {
         "watermark_help_title": "Document & Media Watermark Export Help",
         "watermark_help_body": (
             "1. Drop or add one or more DOCX, PDF, or PPTX files.\n"
-            "2. DOCX and PDF can only export to PDF. In mixed queues, they still export as PDF even if the global format is PPTX.\n"
+            "2. For a Word-only queue, choose DOCX Images to watermark embedded images or PDF to mark whole pages.\n"
             "3. Image quality only applies to image-based PDF / image-based PPTX; editable modes keep original structure and source images where possible.\n"
             "4. Image-based PPTX video reinsertion uses the source-pinned FFmpeg 8.1.2 bundled with signed release packages.\n"
             "5. Windows tries PowerPoint/Word/WPS by source type first, then LibreOffice; on macOS, LibreOffice stays primary while PPTX can fall back to Keynote and DOCX can fall back to Pages.\n"
@@ -193,7 +201,7 @@ HELP_SECTIONS = {
             <h3>常用流程</h3>
             <ol>
               <li>拖入或点击添加 DOCX / PDF / PPTX，可一次处理多个文件。</li>
-              <li>选择输出格式：只有 PPTX 支持导出为 PPTX；DOCX / PDF 只会导出为 PDF。</li>
+              <li>只添加 Word 文档时，选“DOCX 图片”可保留 Word 布局；选 PDF 可为整页加水印。只有 PPTX 可导出为 PPTX。</li>
               <li>选择输出形式：可编辑尽量保留文本/矢量结构，图片化会把页面扁平为整页图片。</li>
               <li>设置水印内容、颜色、透明度、字号、间距、角度，然后点击开始导出。</li>
             </ol>
@@ -330,7 +338,7 @@ HELP_SECTIONS = {
             <h3>Workflow</h3>
             <ol>
               <li>Drop or add one or more DOCX, PDF, or PPTX files.</li>
-              <li>Choose the output format. Only PPTX sources can export as PPTX; DOCX and PDF always export as PDF.</li>
+              <li>For Word files, choose DOCX Images to preserve the layout or PDF for a full-page watermark. Only PPTX files can export as PPTX.</li>
               <li>Choose editable or image mode.</li>
               <li>Set watermark content, color, opacity, size, spacing, and angle.</li>
               <li>Click export. Outputs are saved beside the source file by default.</li>
@@ -452,6 +460,7 @@ HELP_EXTRA_SECTIONS = {
         "快速开始": """
             <h2>快速开始</h2>
             <p>先按目标选择工具，再添加文件。切换工具时会保留当前文件、设置和本次日志。</p>
+            <p>点击右上角的太阳或月亮切换浅色和深色。下次启动会沿用此设置，不影响预览底色和导出文件。</p>
             <h3>我应该用哪个工具？</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>水印导出</b></td><td>给 DOCX、PDF、PPTX、图片或视频添加水印并导出。</td></tr>
@@ -535,6 +544,7 @@ HELP_EXTRA_SECTIONS = {
         "Quick Start": """
             <h2>Quick Start</h2>
             <p>Choose a tool by outcome, then add files. Switching tools keeps the current files, settings, and session log.</p>
+            <p>Use the sun or moon at the top right to switch between light and dark. The app remembers this choice without changing preview backgrounds or exported files.</p>
             <h3>Choose a tool</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>Watermark</b></td><td>Add watermarks to documents and media, then export.</td></tr>
@@ -773,7 +783,8 @@ class HelpDialog(QDialog):
         self.body.setOpenExternalLinks(False)
         self.body.setAccessibleName("帮助正文" if language == "zh" else "Help content")
         self.body.document().setDefaultStyleSheet(
-            """
+            themed_sheet(
+                """
             body { color: #cbd5e1; font-size: 13px; line-height: 1.5; }
             h2 { color: #f8fafc; font-size: 24px; margin: 4px 0 10px; }
             h3 { color: #fb923c; font-size: 15px; margin: 18px 0 6px; }
@@ -784,6 +795,7 @@ class HelpDialog(QDialog):
             td { border-bottom: 1px solid #26394d; padding: 8px; }
             code { color: #dbeafe; background-color: #16283a; }
             """
+            )
         )
         content_layout.addWidget(self.body, 1)
         splitter.addWidget(content)
@@ -798,7 +810,7 @@ class HelpDialog(QDialog):
             group_font = group_item.font(0)
             group_font.setBold(True)
             group_item.setFont(0, group_font)
-            group_item.setForeground(0, QColor("#71849a"))
+            group_item.setForeground(0, ui_color("#71849a"))
             self.topic_tree.addTopLevelItem(group_item)
             group_item.setExpanded(True)
             for topic_title in topic_titles:
@@ -829,7 +841,8 @@ class HelpDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QDialog {
                 background: #07101a;
@@ -937,7 +950,7 @@ class HelpDialog(QDialog):
                 height: 0;
             }
             """
-            + SHARED_DIALOG_QSS
+            + SHARED_DIALOG_QSS,
         )
 
     def _select_topic(self, title: str) -> None:
@@ -1185,7 +1198,8 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         actions.addWidget(buttons)
         root.addLayout(actions)
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             SHARED_DIALOG_QSS
             + """
 QFrame#settingsSection {
@@ -1202,7 +1216,7 @@ QDialog QTextEdit {
     border-radius: 7px;
     padding: 6px;
 }
-"""
+""",
         )
 
     def test_connection(self) -> None:
@@ -1376,9 +1390,7 @@ class ToolSwitch(QWidget):
             button.setCheckable(True)
             button.setAccessibleName(label)
             button.setCursor(Qt.PointingHandCursor)
-            button.setIcon(
-                QIcon(str(resource_path("assets", "icons", names[index] + ".svg")))
-            )
+            button.setIcon(navigation_icon(names[index]))
             button.setIconSize(QSize(16, 16))
             button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
             self.group.addButton(button, index)
@@ -1449,6 +1461,7 @@ class MainWindow(QMainWindow):
         set_language(self.language)
         self.text = STRINGS[self.language]
         settings = toolkit_settings()
+        set_appearance(settings.value("ui/appearance", "dark"))
         persistent_library_setting(
             settings,
             "video_manager/last_project",
@@ -1502,7 +1515,7 @@ class MainWindow(QMainWindow):
         header_layout.setSpacing(10)
 
         title_stack_widget = QWidget(self.header_card)
-        title_stack_widget.setMinimumWidth(280)
+        title_stack_widget.setMinimumWidth(200)
         title_stack = QVBoxLayout(title_stack_widget)
         title_stack.setContentsMargins(0, 0, 0, 0)
         title_stack.setSpacing(3)
@@ -1549,11 +1562,19 @@ class MainWindow(QMainWindow):
         switch_host_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         right_slot = QWidget(self.header_card)
-        right_slot.setFixedWidth(88)
+        right_slot.setFixedWidth(132)
         right_slot_layout = QHBoxLayout(right_slot)
         right_slot_layout.setContentsMargins(0, 0, 0, 0)
         right_slot_layout.setSpacing(6)
         right_slot_layout.addStretch(1)
+
+        self.theme_button = QPushButton()
+        self.theme_button.setObjectName("shellThemeButton")
+        self.theme_button.setIconSize(QSize(22, 22))
+        self.theme_button.setFixedSize(40, 40)
+        self.theme_button.setCursor(Qt.PointingHandCursor)
+        self.theme_button.clicked.connect(self.toggle_appearance)
+        right_slot_layout.addWidget(self.theme_button)
 
         self.settings_button = QPushButton()
         self.settings_button.setObjectName("shellSettingsButton")
@@ -1564,9 +1585,6 @@ class MainWindow(QMainWindow):
             "AI、视频库和图片库设置"
             if self.language == "zh"
             else "AI, video, and image library settings"
-        )
-        self.settings_button.setIcon(
-            QIcon(str(resource_path("assets", "icons", "settings.svg")))
         )
         self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.setFixedSize(40, 40)
@@ -1582,9 +1600,6 @@ class MainWindow(QMainWindow):
         self.help_button.setObjectName("shellHelpButton")
         self.help_button.setAccessibleName(self.text["help_button"])
         self.help_button.setToolTip(self.text["help_button"])
-        self.help_button.setIcon(
-            QIcon(str(resource_path("assets", "icons", "help.svg")))
-        )
         self.help_button.setIconSize(QSize(24, 24))
         self.help_button.setFixedSize(40, 40)
         self.help_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1612,6 +1627,7 @@ class MainWindow(QMainWindow):
         self.install_tool_switch()
         self.install_tab_shortcuts()
         self.apply_shell_style()
+        self.update_appearance_icons()
         install_control_help(self)
         self.on_tab_changed(self.tabs.currentIndex())
 
@@ -1640,9 +1656,9 @@ class MainWindow(QMainWindow):
             raise RuntimeError("tool window did not provide a central widget")
         widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.prepare_embedded_widget(widget)
-        stylesheet = window.styleSheet()
+        stylesheet = source_sheet(window)
         if stylesheet:
-            widget.setStyleSheet(stylesheet)
+            apply_sheet(widget, stylesheet)
         for control_type in (
             QAbstractButton,
             QAbstractSpinBox,
@@ -1902,8 +1918,34 @@ class MainWindow(QMainWindow):
             while not thread.wait(250):
                 terminate_active_processes(grace_seconds=0.1)
 
+    def update_appearance_icons(self) -> None:
+        light = is_light()
+        label = (
+            ("切换到深色" if light else "切换到浅色")
+            if self.language == "zh"
+            else ("Switch to dark mode" if light else "Switch to light mode")
+        )
+        self.theme_button.setAccessibleName(label)
+        self.theme_button.setToolTip(label)
+        self.theme_button.setIcon(navigation_icon("moon" if light else "sun"))
+        self.help_button.setIcon(navigation_icon("help"))
+        self.settings_button.setIcon(navigation_icon("settings"))
+        for index, name in enumerate(("watermark", "compress", "videos", "images")):
+            self.switcher.group.button(index).setIcon(navigation_icon(name))
+
+    def toggle_appearance(self) -> None:
+        mode = "dark" if is_light() else "light"
+        self.setUpdatesEnabled(False)
+        try:
+            set_appearance(mode)
+            self.update_appearance_icons()
+            toolkit_settings().setValue("ui/appearance", mode)
+        finally:
+            self.setUpdatesEnabled(True)
+
     def apply_shell_style(self) -> None:
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QMainWindow#toolboxWindow {
                 background: #07101a;
@@ -1951,10 +1993,10 @@ class MainWindow(QMainWindow):
             }
             QPushButton#toolSwitchButton:pressed { background: #233446; }
             QPushButton#toolSwitchButton:focus, QPushButton#shellHelpButton:focus,
-            QPushButton#shellSettingsButton:focus {
+            QPushButton#shellThemeButton:focus, QPushButton#shellSettingsButton:focus {
                 border: 2px solid #75baff;
             }
-            QPushButton#shellHelpButton, QPushButton#shellSettingsButton {
+            QPushButton#shellHelpButton, QPushButton#shellThemeButton, QPushButton#shellSettingsButton {
                 color: #cbd5e1;
                 background: transparent;
                 border: 0;
@@ -1965,7 +2007,7 @@ class MainWindow(QMainWindow):
                 min-height: 40px;
                 max-height: 40px;
             }
-            QPushButton#shellHelpButton:hover, QPushButton#shellSettingsButton:hover {
+            QPushButton#shellHelpButton:hover, QPushButton#shellThemeButton:hover, QPushButton#shellSettingsButton:hover {
                 background: #122235;
                 color: #f8fafc;
             }
@@ -1994,7 +2036,7 @@ class MainWindow(QMainWindow):
                 border-radius: 8px;
                 padding: 16px;
             }
-            """
+            """,
         )
 
     @staticmethod

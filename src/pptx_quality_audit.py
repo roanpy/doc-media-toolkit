@@ -2,19 +2,20 @@ import concurrent.futures
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from PySide6.QtCore import QObject, Signal
 from PIL import Image, ImageChops, UnidentifiedImageError
+from PySide6.QtCore import QObject, Signal
+
 from pptx_output_watermark.process_utils import (
     finish_process,
     kill_process,
     start_process,
 )
+from pptx_output_watermark.runtime_temp import create_runtime_temp_dir
 from pptx_video_compactor import (
     hidden_subprocess_kwargs,
     load_json_file,
@@ -267,7 +268,7 @@ class QualityAuditWorker(QObject):
         completed = False
 
         try:
-            temp_dir = Path(tempfile.mkdtemp(prefix="pptx_audit_"))
+            temp_dir = create_runtime_temp_dir("pptx_audit_", purpose="quality audit")
             if not self.report_path.exists():
                 self.log.emit("找不到对应的报告文件 (report.json)，无法进行跑分对比。")
                 return

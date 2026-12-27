@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from pptx_output_watermark.font_assets import resource_root
+from pptx_tools.appearance import apply_sheet, source_sheet
 from pptx_tools.manager_i18n import tr
 
 UI_FONT_CANDIDATES = (
@@ -113,7 +114,7 @@ def apply_shared_dialog_contract(dialog: QDialog) -> None:
 
     if dialog.property("_ppt_tools_shared_dialog"):
         return
-    dialog.setStyleSheet(f"{dialog.styleSheet()}\n{SHARED_DIALOG_QSS}")
+    apply_sheet(dialog, f"{source_sheet(dialog)}\n{SHARED_DIALOG_QSS}")
     install_control_help(dialog)
     dialog.setProperty("_ppt_tools_shared_dialog", True)
 

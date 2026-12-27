@@ -37,6 +37,34 @@ from pptx_output_watermark.runtime_temp import (
 
 
 class RuntimeTempCleanupTest(unittest.TestCase):
+    def test_unowned_and_active_entries_are_not_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active, unknown, broken, document, link = [
+                root / ("pptx_compact_" + name)
+                for name in ("live", "unknown", "broken", "file", "link")
+            ]
+            register_runtime_dir(active, purpose="live test")
+            unknown.mkdir()
+            broken.mkdir()
+            document.write_text("keep", encoding="utf-8")
+            (broken / OWNER_FILE_NAME).write_text(
+                '{"pid":"oops","purpose":"bad"}', encoding="utf-8"
+            )
+            old = time.time() - 48 * 3600
+            for path in (active, unknown, broken, document):
+                os.utime(path, (old, old))
+            try:
+                link.symlink_to(unknown, target_is_directory=True)
+            except OSError:
+                pass
+            before = set(root.iterdir())
+            with patch(
+                "pptx_output_watermark.runtime_temp._runtime_root", return_value=root
+            ):
+                cleanup_stale_runtime_entries(patterns=("pptx_compact_*",))
+            self.assertEqual(set(root.iterdir()), before)
+
     def test_cleanup_removes_stale_dead_runtime_dir(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_root = Path(temp_dir)

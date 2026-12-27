@@ -267,6 +267,51 @@ class ReportLifecycleTest(unittest.TestCase):
             self.assertEqual(window.file_statuses[other], "done")
             self.assertIsNone(window.incremental_patch_map)
 
+    def test_audit_subset_keeps_unrelated_results_without_auto_retrying_them(self):
+        from pptx_quality_audit import AuditResult
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = (Path(tmp).resolve() / name for name in ("a.pptx", "b.pptx"))
+            for source in (a, b):
+                source.touch()
+            window.set_files([a, b])
+            window.auto_optimize_checkbox.setChecked(True)
+            window.file_statuses = {a: "done", b: "done"}
+            window.output_paths = {p: p.with_suffix(".out.pptx") for p in (a, b)}
+            window.refresh_file_list()
+            failed = [AuditResult("v.mp4", 0.45, True, "success")]
+            window.failed_audits = {a: failed, b: failed}
+            with patch.object(window, "_audit_next"):
+                window.run_audit({a})
+            self.assertEqual(window.failed_audits, {b: failed})
+            window.failed_audits[a] = failed
+            window.audit_queue.clear()
+            with patch.object(window, "recompress_incremental") as retry:
+                window._audit_next()
+                retry.assert_called_once_with({a: failed})
+            self.assertEqual(window.failed_audits[b], failed)
+
+    def test_missing_retry_report_preserves_user_settings(self):
+        from pptx_quality_audit import AuditResult
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        window.target_input.setText("8")
+        window.profile_select.setCurrentIndex(
+            window.profile_select.findData("balanced")
+        )
+        window.failed_audits = {
+            Path("missing.pptx"): [AuditResult("v.mp4", 0.5, True, "success")]
+        }
+        with patch.object(window, "start_job") as start:
+            window.on_optimize_clicked()
+            start.assert_not_called()
+        self.assertEqual(window.target_input.text(), "8")
+        self.assertEqual(window.profile_select.currentData(), "balanced")
+        self.assertTrue(window.optimize_button.isEnabled())
+
     def test_malformed_audit_inputs_finish_once_without_an_exception(self):
         from pptx_quality_audit import QualityAuditWorker
 

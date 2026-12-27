@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Desktop workflows
 
+- Toggle light or dark appearance without losing work. Simplify watermark samples,
+  adapt preview controls and image filters to narrow windows, and correct Word help.
+- Keep unrelated audit results during partial rechecks. Automatic retries only
+  process the current selection; missing reports no longer reset compression settings.
+- Only reclaim expired, marked runtime directories after their owner exits. Leave
+  custom work directories, retained diagnostics and unmarked files alone.
+
 - Honor isolated INI preferences during GUI tests and screenshot capture. Both libraries
   use the shell language and a dark alternate-row background.
 - Switch tools with labeled icons and native keyboard controls, without fading the workspace.

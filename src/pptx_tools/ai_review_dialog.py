@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pptx_tools.appearance import apply_sheet
 from pptx_tools.manager_i18n import tr
 from pptx_tools.ui_theme import SHARED_DIALOG_QSS
 
@@ -34,7 +35,7 @@ class AISuggestionDialog(QDialog):
         self.setWindowTitle(tr("AI 整理建议"))
         self.setMinimumWidth(620)
         self.setMaximumHeight(720)
-        self.setStyleSheet(SHARED_DIALOG_QSS)
+        apply_sheet(self, SHARED_DIALOG_QSS)
         root = QVBoxLayout(self)
         root.addWidget(QLabel(tr("逐项核对后再应用；未勾选的内容不会修改。")))
 
@@ -93,7 +94,8 @@ class AISuggestionDialog(QDialog):
         actions.addWidget(close)
         actions.addWidget(apply_button)
         root.addLayout(actions)
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             SHARED_DIALOG_QSS
             + """
 QScrollArea#aiReviewScroll {
@@ -110,7 +112,7 @@ QWidget#aiReviewBody QLabel,
 QWidget#aiReviewBody QCheckBox {
     color: #cbd5e1;
 }
-"""
+""",
         )
 
     def selected_values(self) -> dict[str, Any]:

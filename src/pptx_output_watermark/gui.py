@@ -14,9 +14,9 @@ from PySide6.QtCore import (
     QRect,
     QSignalBlocker,
     QSize,
+    Qt,
     QThread,
     QTimer,
-    Qt,
     QUrl,
     Signal,
 )
@@ -35,8 +35,9 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QAbstractSpinBox,
+    QApplication,
+    QButtonGroup,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
@@ -55,7 +56,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QButtonGroup,
     QSizePolicy,
     QSpinBox,
     QTextEdit,
@@ -63,23 +63,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .dependencies import dependency_statuses, missing_dependency_message
-from .export_pipeline import (
-    default_output_path,
-    effective_output_format as effective_export_output_format,
-    export_document,
-)
-from .font_assets import BUNDLED_WATERMARK_FONT_FAMILY, bundled_watermark_font_path
-from .models import DEFAULT_WATERMARK_TEXT, ExportOptions, WatermarkOptions
-from .pdf_io import open_pdf_reader
-from .pdf_rendering import batch_render_pdf_slides
-from .presentation_rendering import convert_document_to_pdf
-from .process_utils import terminate_active_processes
-from .pptx_fonts import FontScanResult, default_source_font_family, scan_missing_fonts
-from .pptx_video_support import extract_video_poster_frame
-from .runtime_temp import cleanup_stale_runtime_entries, create_runtime_temp_dir
-from .watermarking import apply_watermark_to_image
 from pptx_tools.app_logging import configure_app_logging
+from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.ui_theme import (
     SHARED_DIALOG_QSS,
@@ -89,6 +74,25 @@ from pptx_tools.ui_theme import (
     install_control_help,
 )
 from pptx_video_compactor import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+
+from .dependencies import dependency_statuses, missing_dependency_message
+from .export_pipeline import (
+    default_output_path,
+    export_document,
+)
+from .export_pipeline import (
+    effective_output_format as effective_export_output_format,
+)
+from .font_assets import BUNDLED_WATERMARK_FONT_FAMILY, bundled_watermark_font_path
+from .models import DEFAULT_WATERMARK_TEXT, ExportOptions, WatermarkOptions
+from .pdf_io import open_pdf_reader
+from .pdf_rendering import batch_render_pdf_slides
+from .pptx_fonts import FontScanResult, default_source_font_family, scan_missing_fonts
+from .pptx_video_support import extract_video_poster_frame
+from .presentation_rendering import convert_document_to_pdf
+from .process_utils import terminate_active_processes
+from .runtime_temp import cleanup_stale_runtime_entries, create_runtime_temp_dir
+from .watermarking import apply_watermark_to_image
 
 LOGGER = logging.getLogger("pptx_output_watermark.gui")
 PREVIEW_PAGE_LIMIT = 5
@@ -245,7 +249,7 @@ STRINGS = {
         "title": "文档及媒体水印导出",
         "subtitle": "批量处理 DOCX / PDF / PPTX / 图片 / 视频，支持水印导出",
         "queue_title": "文件列表",
-        "empty_queue": "拖入文件到这里，或点击添加",
+        "empty_queue": "拖入文件或点击添加",
         "empty_queue_hint": "DOCX / PDF / PPTX / 图片 / 视频 · 支持多选",
         "pick_file": "添加文件",
         "remove_file": "移除选中",
@@ -771,8 +775,8 @@ class FileListWidget(QListWidget):
 
         painter = QPainter(viewport)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#334155"), 1, Qt.PenStyle.DashLine))
-        painter.setBrush(QColor("#0d1620"))
+        painter.setPen(QPen(ui_color("#334155"), 1, Qt.PenStyle.DashLine))
+        painter.setBrush(ui_color("#0d1620"))
         painter.drawRoundedRect(card_rect, 14, 14)
 
         title_rect = card_rect.adjusted(14, 22, -14, -58)
@@ -780,7 +784,7 @@ class FileListWidget(QListWidget):
         title_font.setPixelSize(12)
         title_font.setBold(True)
         painter.setFont(title_font)
-        painter.setPen(QColor("#cbd5e1"))
+        painter.setPen(ui_color("#cbd5e1"))
         painter.drawText(
             title_rect,
             int(
@@ -797,7 +801,7 @@ class FileListWidget(QListWidget):
             hint_font.setPixelSize(11)
             hint_font.setBold(False)
             painter.setFont(hint_font)
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(ui_color("#64748b"))
             painter.drawText(
                 hint_rect,
                 int(
@@ -874,7 +878,7 @@ class CleanComboBox(QComboBox):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor("#f8fafc" if self.isEnabled() else "#94a3b8")
+        color = ui_color("#f8fafc" if self.isEnabled() else "#94a3b8")
         pen = QPen(color, 2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -993,15 +997,15 @@ class PreviewCanvas(QLabel):
             self._draw_sample_page(painter, page_rect, self._sample_theme)
             if self._sample_watermark.enabled:
                 self._draw_sample_watermark(painter, page_rect, self._sample_watermark)
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(QColor(self._sample_theme["line"]))
             painter.drawText(
-                page_rect.adjusted(18, 18, -18, -18),
+                page_rect.adjusted(10, 8, -10, -10),
                 Qt.AlignBottom | Qt.AlignHCenter | Qt.TextWordWrap,
                 self._message,
             )
         else:
-            painter.fillRect(page_rect, QColor("#0b1017"))
-            painter.setPen(QColor("#64748b"))
+            painter.fillRect(page_rect, ui_color("#0b1017"))
+            painter.setPen(ui_color("#64748b"))
             painter.drawText(
                 page_rect.adjusted(18, 18, -18, -18),
                 Qt.AlignCenter | Qt.TextWordWrap,
@@ -1015,62 +1019,19 @@ class PreviewCanvas(QLabel):
     ) -> None:
         painter.fillRect(page_rect, QColor(theme["bg"]))
 
-        pad = max(18, int(page_rect.width() * 0.035))
-        title_h = max(12, int(page_rect.height() * 0.045))
-        line_h = max(7, int(page_rect.height() * 0.023))
-        block_h = max(26, int(page_rect.height() * 0.16))
-
+        # Keep the sample neutral: the watermark itself is the content.
+        # The bottom half is reserved for the instruction, even in a narrow spread.
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#f97316"))
-        painter.drawRoundedRect(
-            page_rect.x() + pad, page_rect.y() + pad, title_h * 3, title_h, 4, 4
-        )
-        painter.setBrush(QColor(theme["line"]))
-        painter.drawRoundedRect(
-            page_rect.x() + pad,
-            page_rect.y() + pad + title_h + 12,
-            page_rect.width() // 3,
-            line_h,
-            3,
-            3,
-        )
-        painter.setBrush(QColor(theme["muted"]))
-        painter.drawRoundedRect(
-            page_rect.x() + pad,
-            page_rect.y() + pad + title_h + 28,
-            page_rect.width() // 4,
-            line_h,
-            3,
-            3,
-        )
-
-        chart_y = page_rect.y() + page_rect.height() // 2 - block_h // 2
-        chart_w = max(40, page_rect.width() // 7)
-        for idx, color in enumerate(("#2563eb", "#facc15", "#ef4444")):
-            rect = QRect(
-                page_rect.x()
-                + page_rect.width() // 2
-                - chart_w * 2
-                + idx * int(chart_w * 1.35),
-                chart_y + idx * 8,
-                chart_w,
-                block_h - idx * 10,
+        for index, key in enumerate(("muted", "panel_soft", "panel_soft")):
+            painter.setBrush(QColor(theme[key]))
+            painter.drawRoundedRect(
+                page_rect.left() + 14,
+                page_rect.top() + 12 + index * 9,
+                int(page_rect.width() * (0.26 if index == 0 else 0.52)),
+                3,
+                1,
+                1,
             )
-            painter.setBrush(QColor(color))
-            painter.drawRoundedRect(rect, 10, 10)
-
-        right_x = page_rect.x() + page_rect.width() // 2 + pad
-        right_width = page_rect.width() // 2
-        painter.setBrush(QColor(theme["panel"]))
-        painter.drawRoundedRect(
-            right_x, page_rect.y() + pad, right_width // 3, line_h, 3, 3
-        )
-        painter.setBrush(QColor(theme["muted"]))
-        painter.drawRoundedRect(
-            right_x, page_rect.y() + pad + 18, right_width // 4, line_h, 3, 3
-        )
-        painter.setBrush(QColor(theme["panel_soft"]))
-        painter.drawRoundedRect(right_x, chart_y, right_width - pad * 2, block_h, 8, 8)
 
     def _draw_sample_watermark(
         self, painter: QPainter, page_rect: QRect, options: WatermarkOptions
@@ -1195,7 +1156,8 @@ class StyledDialog(QDialog):
         button_row.addWidget(button)
         layout.addLayout(button_row)
 
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QDialog#styledDialog { background: #0b1017; }
             QLabel#dialogTitle { color: #f8fafc; font-size: 16px; font-weight: 600; }
@@ -1212,7 +1174,7 @@ class StyledDialog(QDialog):
             }
             QPushButton:hover { background: #ea580c; }
             """
-            + SHARED_DIALOG_QSS
+            + SHARED_DIALOG_QSS,
         )
 
         # We use QTimer in showEvent instead of __init__ to beat macOS window cascading.
@@ -2425,6 +2387,7 @@ class MainWindow(QMainWindow):
         self.preview_refresh_button = QPushButton(self.text["preview_refresh"])
         self.preview_refresh_button.setObjectName("previewToolbarButton")
         self.preview_refresh_button.setFixedWidth(50 if self.language == "zh" else 64)
+        self.preview_refresh_button.setAccessibleName(self.text["preview_refresh"])
         self.preview_refresh_button.clicked.connect(self.force_preview_refresh)
         self.preview_note_label = QLabel(self.text["preview_note"])
         self.preview_note_label.setObjectName("subtleNote")
@@ -2664,7 +2627,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.update_preview_geometry)
 
     def apply_styles(self) -> None:
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QMainWindow, QWidget#central { background: #0b1017; }
             QLabel {
@@ -2793,7 +2757,7 @@ class MainWindow(QMainWindow):
             QListView#comboPopup::item:selected { background: #243244; }
             QPushButton {
                 background: #18212d;
-                color: #ffffff;
+                color: #f8fafc;
                 border: 1px solid #334155;
                 border-radius: 12px;
                 padding: 6px 12px;
@@ -2833,8 +2797,8 @@ class MainWindow(QMainWindow):
                 border: 1px solid #475569;
             }
             QPushButton#previewToolbarButton {
-                min-width: 0;
-                padding: 4px 6px;
+                min-width: 20px;
+                padding: 4px 4px;
                 font-size: 13px;
             }
             QPushButton#previewToolbarButton:checked {
@@ -3163,7 +3127,7 @@ class MainWindow(QMainWindow):
                 font-size: 11px;
             }
             """
-            + SHARED_MAIN_QSS
+            + SHARED_MAIN_QSS,
         )
 
     def toggle_advanced_settings(self, expanded: bool) -> None:
@@ -3204,7 +3168,7 @@ class MainWindow(QMainWindow):
             hasattr(self, name) for name in ("left_pane", "center_pane", "right_pane")
         ):
             return
-        compact = width < 1180
+        compact = width < 1280
         left_width = 260 if compact else 320
         right_width = 310 if compact else 410
         if self.language == "en":
@@ -3224,14 +3188,41 @@ class MainWindow(QMainWindow):
         self.right_pane.setMinimumWidth(right_width)
         self.right_pane.setMaximumWidth(330 if compact else 460)
         self.center_pane.setMinimumWidth(0 if compact else 520)
+        # Keep a full name for accessibility and use compact controls only
+        # where five full text buttons cannot fit alongside the settings.
+        narrow = width < (930 if self.language == "zh" else 1050)
+        for button, symbol, caption in (
+            (
+                self.preview_prev_button,
+                "‹",
+                "上一组" if self.language == "zh" else "Previous",
+            ),
+            (
+                self.preview_next_button,
+                "›",
+                "下一组" if self.language == "zh" else "Next",
+            ),
+            (self.preview_refresh_button, "↻", self.text["preview_refresh"]),
+        ):
+            button.setText(symbol if narrow else caption)
+            button.setToolTip(caption)
+            button.setFixedWidth(
+                30 if narrow else button.fontMetrics().horizontalAdvance(caption) + 20
+            )
+        for button in (self.original_preview_button, self.rendered_preview_button):
+            button.setFixedWidth(
+                button.fontMetrics().horizontalAdvance(button.text()) + 16
+            )
+        self.preview_actions_widget.layout().setSpacing(4 if narrow else 8)
+        stacked = width < 1440
         layout = self.preview_header_layout
         layout.removeWidget(self.preview_context_widget)
         layout.removeWidget(self.preview_actions_widget)
         layout.addWidget(self.preview_context_widget, 0, 0)
         layout.addWidget(
             self.preview_actions_widget,
-            1 if compact else 0,
-            0 if compact else 1,
+            1 if stacked else 0,
+            0 if stacked else 1,
         )
         self.update_preview_geometry()
 

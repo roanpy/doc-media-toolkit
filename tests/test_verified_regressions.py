@@ -1117,6 +1117,79 @@ class DesktopLifecycleTest(unittest.TestCase):
                 else:
                     self.settings.setValue(key, value)
 
+    def test_appearance_switch_preserves_queue_controls_and_preview(self) -> None:
+        from pptx_tools.appearance import set_appearance
+
+        self.addCleanup(self.settings.remove, "ui/appearance")
+        self.addCleanup(set_appearance, "dark")
+        self.settings.setValue("ui/appearance", "unknown")
+        with patch.dict(os.environ, {"PPTX_TOOLS_LANG": "en"}):
+            window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        window.resize(880, 600)
+        window.show()
+        QApplication.processEvents()
+        self.assertEqual(window.theme_button.accessibleName(), "Switch to light mode")
+        self.assertFalse(window.theme_button.icon().isNull())
+        watermark, compression, video, images = [
+            tool.window for tool in window.embedded_tools
+        ]
+        watermark.watermark_text_input.setText("retain")
+        watermark.preview_background_select.setCurrentIndex(1)
+        original = [tool.widget.styleSheet() for tool in window.embedded_tools]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "sample.pptx"
+            source.touch()
+            compression.set_files([source])
+            for _ in range(2):
+                window.theme_button.click()
+                QApplication.processEvents()
+                self.assertEqual(toolkit_settings().value("ui/appearance"), "light")
+                for tool, dark in zip(window.embedded_tools, original):
+                    self.assertNotEqual(tool.widget.styleSheet(), dark)
+                self.assertEqual(
+                    window.theme_button.accessibleName(), "Switch to dark mode"
+                )
+                for button in (
+                    watermark.preview_prev_button,
+                    watermark.preview_next_button,
+                    watermark.preview_refresh_button,
+                    watermark.original_preview_button,
+                    watermark.rendered_preview_button,
+                ):
+                    self.assertTrue(
+                        button.parentWidget().rect().contains(button.geometry())
+                    )
+                    self.assertGreaterEqual(
+                        button.width(),
+                        button.fontMetrics().horizontalAdvance(button.text()) + 10,
+                    )
+                window.theme_button.click()
+                self.assertEqual(
+                    original,
+                    [tool.widget.styleSheet() for tool in window.embedded_tools],
+                )
+            self.assertEqual(compression.input_paths, [source.resolve()])
+            self.assertEqual(watermark.watermark_text_input.text(), "retain")
+            self.assertEqual(watermark.preview_background_select.currentIndex(), 1)
+        window.tabs.setCurrentIndex(3)
+        for width, compact in ((880, True), (1480, False), (960, True)):
+            window.resize(width, 720)
+            QApplication.processEvents()
+            self.assertEqual(images.health_filter_combo.isVisible(), compact)
+            self.assertTrue(
+                all(
+                    button.isVisible() != compact
+                    for button in images.health_filter_buttons.values()
+                )
+            )
+        window.theme_button.click()
+        window.close()
+        restored = ToolboxMainWindow()
+        self.addCleanup(restored.close)
+        self.assertIn("#f3f5f8", restored.styleSheet())
+        self.assertFalse(restored.theme_button.icon().isNull())
+
     def test_switching_tabs_preserves_window_and_settings(self) -> None:
         window = ToolboxMainWindow()
         self.assertEqual(window.tabs.count(), 4)
