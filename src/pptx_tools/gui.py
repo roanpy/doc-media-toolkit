@@ -458,7 +458,7 @@ HELP_EXTRA_SECTIONS = {
     "zh": {
         "快速开始": """
             <h2>快速开始</h2>
-            <p>先按目标选择工具，再添加文件。切换工具时会保留当前文件、设置和本次日志。</p>
+            <p>切换工具时，空列表会带入上一页仍存在且格式受支持的文件。已有文件的列表保持不变。各工具保留自己的设置和本次日志。</p>
             <p>点击右上角的太阳或月亮切换浅色和深色。下次启动会沿用此设置，仅自动示例底色随主题变化，手选底色和导出文件不变。</p>
             <p>快捷键：⌘/Ctrl + 1–4 切换工具，⌘/Ctrl + O 添加文件或打开素材库，⌘/Ctrl + F 在素材库或帮助中查找。Mac 用 ⌘，Windows 用 Ctrl。</p>
             <h3>我应该用哪个工具？</h3>
@@ -543,7 +543,7 @@ HELP_EXTRA_SECTIONS = {
     "en": {
         "Quick Start": """
             <h2>Quick Start</h2>
-            <p>Choose a tool by outcome, then add files. Switching tools keeps the current files, settings, and session log.</p>
+            <p>When switching tools, an empty list picks up existing, supported files from the previous tool. Populated lists stay unchanged. Each tool keeps its settings and session log.</p>
             <p>Use the sun or moon at the top right to switch between light and dark. The app remembers this choice and adapts only the Auto sample background. Explicit backgrounds and exports stay unchanged.</p>
             <p>Use Command on Mac or Ctrl on Windows with 1–4 to switch tools, O to add files or open a library, and F to search the current library or Help.</p>
             <h3>Choose a tool</h3>
@@ -1790,6 +1790,8 @@ class MainWindow(QMainWindow):
             previous_index >= 0
             and previous_index != index
             and previous_index < len(self.embedded_tools)
+            and 0 <= index < len(self.embedded_tools)
+            and not getattr(self.embedded_tools[index].window, "input_paths", [])
         ):
             selected_files = self.selected_files_for_tool(
                 self.embedded_tools[previous_index]
@@ -1870,7 +1872,9 @@ class MainWindow(QMainWindow):
         for path in paths:
             try:
                 resolved = Path(path).expanduser().resolve()
-            except TypeError:
+                if not resolved.is_file():
+                    continue
+            except (TypeError, ValueError, OSError, RuntimeError):
                 continue
             result.append(resolved)
         return result
@@ -1887,7 +1891,11 @@ class MainWindow(QMainWindow):
         if not paths or index < 0 or index >= len(self.embedded_tools):
             return
         tool = self.embedded_tools[index]
-        if tool.window is None or self.tool_is_busy(tool.window):
+        if (
+            tool.window is None
+            or getattr(tool.window, "input_paths", [])
+            or self.tool_is_busy(tool.window)
+        ):
             return
         self.restore_selected_files(tool.window, paths)
 

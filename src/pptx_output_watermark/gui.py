@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import shutil
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -711,8 +712,9 @@ class FileListWidget(QListWidget):
     filesDropped = Signal(list)
     deletePressed = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, *, can_drop: Callable[[], bool]) -> None:
         super().__init__()
+        self.can_drop = can_drop
         self._empty_message = ""
         self._empty_hint = ""
         self.setAcceptDrops(True)
@@ -725,12 +727,18 @@ class FileListWidget(QListWidget):
         self.viewport().update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if not self.can_drop():
+            event.ignore()
+            return
         accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        if not self.can_drop():
+            event.ignore()
+            return
         paths = accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
         if paths:
             self.filesDropped.emit(paths)
@@ -1567,7 +1575,7 @@ class MainWindow(QMainWindow):
         queue_buttons.addWidget(self.remove_button, 1)
         left_layout.addLayout(queue_buttons)
 
-        self.file_list = FileListWidget()
+        self.file_list = FileListWidget(can_drop=lambda: not self.is_running)
         self.file_list.setObjectName("fileList")
         self.file_list.set_empty_state(
             self.text["empty_queue"], self.text["empty_queue_hint"]

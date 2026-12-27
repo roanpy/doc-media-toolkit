@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Desktop workflows
 
+- Seed only empty workspaces with existing files on tab switches. Keep
+  separate queues intact and reject drops while a job owns the queue.
+
 - Restore file drops in the embedded image library. File drops across the
   four workspaces now refuse move-only drags and skip missing files.
 

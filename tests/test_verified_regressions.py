@@ -1277,6 +1277,27 @@ class DesktopLifecycleTest(unittest.TestCase):
             )
         window.close()
 
+    def test_tab_handoff_only_seeds_empty_queues_with_existing_files(self) -> None:
+        window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        tools = [tool.window for tool in window.embedded_tools]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            sources = [root / f"queue-{i}.pptx" for i in range(4)]
+            for tool, source in zip(tools, sources):
+                source.touch()
+                tool.set_files([source])
+            for index in (1, 2, 3, 0):
+                window.tabs.setCurrentIndex(index)
+                self.assertEqual(tools[index].input_paths, [sources[index]])
+            tools[2].set_files([])
+            window.tabs.setCurrentIndex(2)
+            self.assertEqual(tools[2].input_paths, [sources[0]])
+            sources[0].unlink()
+            self.assertEqual(
+                window.selected_files_for_tool(window.embedded_tools[2]), []
+            )
+
     def test_embedded_file_drops_are_copy_only(self) -> None:
         window = ToolboxMainWindow()
         self.addCleanup(window.close)
@@ -1333,6 +1354,9 @@ class DesktopLifecycleTest(unittest.TestCase):
                 extra.write_bytes(b"sample")
                 new_url = QUrl.fromLocalFile(str(extra))
                 queue = window.embedded_tools[i].window
+                with patch.object(queue, "is_running", True):
+                    self.assertFalse(drop(target, [new_url], copy))
+                    self.assertNotIn(extra.resolve(), queue.input_paths)
                 self.assertFalse(drop(target, [new_url], move))
                 self.assertNotIn(extra.resolve(), queue.input_paths)
                 self.assertTrue(drop(target, [new_url], copy | move))

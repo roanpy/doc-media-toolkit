@@ -3103,6 +3103,9 @@ class MainWindow(QMainWindow):
         self._update_action_states()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        if self.is_running:
+            event.ignore()
+            return
         suffixes = {".pptx", *VIDEO_SUFFIXES}
         accept_file_drop(event, suffixes)
 
@@ -3134,6 +3137,9 @@ class MainWindow(QMainWindow):
         else:
             return super().eventFilter(watched, event)
         if event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop):
+            if self.is_running:
+                event.ignore()
+                return True
             paths = accept_file_drop(event, suffixes)
             if paths and event.type() == QEvent.Drop:
                 handler(paths)
@@ -3171,6 +3177,9 @@ class MainWindow(QMainWindow):
         )
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        if self.is_running:
+            event.ignore()
+            return
         pptx_paths = accept_file_drop(event, {".pptx"})
         if pptx_paths:
             self.set_files(pptx_paths)
