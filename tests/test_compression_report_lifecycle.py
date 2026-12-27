@@ -214,6 +214,160 @@ class ReportLifecycleTest(unittest.TestCase):
                 source.with_name("deck.target.report.json"),
             )
 
+    def test_stale_report_cannot_redirect_optimization_or_assessment(self):
+        from argparse import Namespace
+        from pptx_quality_audit import QualityAuditWorker
+        from pptx_video_compactor import compact_failed_assets_into_output
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, selected, other = (
+                root / name for name in ("src.pptx", "out.pptx", "other.pptx")
+            )
+            for path in (source, selected, other):
+                path.write_bytes(path.name.encode())
+            report = root / "report.json"
+            report.write_text(json.dumps({"output_pptx": str(other)}))
+            with self.assertRaisesRegex(SystemExit, "does not match"):
+                compact_failed_assets_into_output(
+                    Namespace(input_pptx=source), {"video.mp4"}, selected, report
+                )
+            worker = QualityAuditWorker(source, selected, report)
+            logs = []
+            worker.log.connect(logs.append)
+            worker.run()
+            self.assertIn("Output mismatch", logs[0])
+            for path in (source, selected, other):
+                self.assertEqual(path.read_bytes(), path.name.encode())
+
+    def test_retry_only_submits_failed_files_and_preserves_other_rows(self):
+        from pptx_quality_audit import AuditResult
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, other, output = (
+                root / name for name in ("a.pptx", "b.pdf", "out.pptx")
+            )
+            for path in (source, other, output):
+                path.touch()
+            window.set_files([source, other])
+            window.file_statuses = {source: "done", other: "done"}
+            window.output_paths[source] = output
+            report = root / "report.json"
+            report.write_text(json.dumps({"output_pptx": str(output)}))
+            window.report_paths[output] = report
+            with patch.object(window, "start_job") as start:
+                window.recompress_incremental(
+                    {source: [AuditResult("video.mp4", 0.5, True, "success")]}
+                )
+            start.assert_called_once_with(selected_paths=[source])
+            self.assertEqual(window.input_paths, [source, other])
+            self.assertEqual(window.file_statuses[other], "done")
+            self.assertIsNone(window.incremental_patch_map)
+
+    def test_audit_subset_keeps_unrelated_results_without_auto_retrying_them(self):
+        from pptx_quality_audit import AuditResult
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = (Path(tmp).resolve() / name for name in ("a.pptx", "b.pptx"))
+            for source in (a, b):
+                source.touch()
+            window.set_files([a, b])
+            window.auto_optimize_checkbox.setChecked(True)
+            window.file_statuses = {a: "done", b: "done"}
+            window.output_paths = {p: p.with_suffix(".out.pptx") for p in (a, b)}
+            window.refresh_file_list()
+            failed = [AuditResult("v.mp4", 0.45, True, "success")]
+            window.failed_audits = {a: failed, b: failed}
+            with patch.object(window, "_audit_next"):
+                window.run_audit({a})
+            self.assertEqual(window.failed_audits, {b: failed})
+            window.failed_audits[a] = failed
+            window.audit_queue.clear()
+            with patch.object(window, "recompress_incremental") as retry:
+                window._audit_next()
+                retry.assert_called_once_with({a: failed})
+            self.assertEqual(window.failed_audits[b], failed)
+
+    def test_missing_retry_report_preserves_user_settings(self):
+        from pptx_quality_audit import AuditResult
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        window.target_input.setText("8")
+        window.profile_select.setCurrentIndex(
+            window.profile_select.findData("balanced")
+        )
+        window.failed_audits = {
+            Path("missing.pptx"): [AuditResult("v.mp4", 0.5, True, "success")]
+        }
+        with patch.object(window, "start_job") as start:
+            window.on_optimize_clicked()
+            start.assert_not_called()
+        self.assertEqual(window.target_input.text(), "8")
+        self.assertEqual(window.profile_select.currentData(), "balanced")
+        self.assertTrue(window.optimize_button.isEnabled())
+
+    def test_malformed_audit_inputs_finish_once_without_an_exception(self):
+        from pptx_quality_audit import QualityAuditWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / "a.pptx", root / "b.pptx"
+            source.touch()
+            output.touch()
+            report = root / "report.json"
+            for payload in (
+                "{",
+                json.dumps(
+                    {
+                        "output_pptx": str(output),
+                        "images": [
+                            {"media_path": "ppt/media/1.png", "status": "encoded"}
+                        ],
+                    }
+                ),
+            ):
+                with self.subTest(payload=payload):
+                    report.write_text(payload)
+                    worker = QualityAuditWorker(source, output, report)
+                    finished, logs = [], []
+                    worker.finished.connect(finished.append)
+                    worker.log.connect(logs.append)
+                    worker.run()
+                    self.assertEqual(finished, [[]])
+                    self.assertTrue(logs)
+
+    def test_large_skipped_batch_and_completed_thread_restore_controls(self):
+        from PySide6.QtTest import QTest
+
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, output = root / "a.pptx", root / "b.pptx"
+            source.touch()
+            output.touch()
+            report = root / "report.json"
+            report.write_text(json.dumps({"output_pptx": str(output)}))
+            window.output_paths[source] = output
+            window.report_paths[output] = report
+            window.audit_queue = [root / "skip.pdf"] * 1500 + [source]
+            with patch.object(window, "append_log"):
+                window._audit_next()
+                for _ in range(100):
+                    QTest.qWait(10)
+                    if window.audit_thread is None:
+                        break
+                self.assertIsNone(window.audit_thread)
+                self.assertIsNone(window.audit_worker)
+                self.assertTrue(window.file_list.isEnabled())
+                self.assertEqual(window.progress_bar.value(), 100)
+
     def test_quality_audit_uses_snapshot_not_overwritten_input(self):
         from pptx_quality_audit import AuditResult, QualityAuditWorker
 

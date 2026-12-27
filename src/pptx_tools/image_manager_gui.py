@@ -4,13 +4,12 @@ import io
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QSettings, QThread, Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QButtonGroup,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -23,23 +22,25 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
-    QSplitter,
     QSpinBox,
+    QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from pptx_tools.manager_i18n import tr
+from pptx_tools.appearance import apply_sheet
 from pptx_tools.image_manager import ImageProject
+from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
 )
-
 
 IMAGE_MANAGER_STYLESHEET = (
     MEDIA_MANAGER_STYLESHEET
@@ -75,7 +76,7 @@ class MetadataDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("编辑图片信息"))
         self.setMinimumWidth(460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.name_input = QLineEdit(str(asset.get("name") or ""))
@@ -121,7 +122,7 @@ class ImportPreviewDialog(QDialog):
         self.setWindowTitle(tr("预览待入库图片"))
         self.resize(860, 560)
         self.setMinimumSize(700, 460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         self.records: list[dict] = []
 
         layout = QVBoxLayout(self)
@@ -216,7 +217,7 @@ class SimilarImageReviewDialog(QDialog):
         self.setWindowTitle(tr("核对相似图片"))
         self.resize(760, 520)
         self.setMinimumSize(680, 460)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         hint = QLabel(
             f"{tr('代码相似分 ')}{score:.1f}{tr('。请查看两张图片后决定；')}"
@@ -282,7 +283,7 @@ class PendingImageCleanupDialog(QDialog):
         self.setWindowTitle(tr("图片待清理目录"))
         self.resize(820, 500)
         self.setMinimumSize(680, 420)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         self.summary = QLabel()
         self.summary.setObjectName("dialogSummary")
@@ -409,12 +410,10 @@ class MainWindow(QMainWindow):
         self.resize(1280, 760)
         self.setMinimumSize(900, 600)
         self.setAcceptDrops(True)
-        self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
+        apply_sheet(self, IMAGE_MANAGER_STYLESHEET)
         self._build_ui()
         install_control_help(self)
-        last_project = QSettings("Doc Media Toolkit", "Doc Media Toolkit").value(
-            "image_manager/last_project", "", str
-        )
+        last_project = toolkit_settings().value("image_manager/last_project", "", str)
         if last_project and (Path(last_project) / "image-project.json").is_file():
             self.open_project(Path(last_project), report_errors=False)
 
@@ -451,6 +450,7 @@ class MainWindow(QMainWindow):
         self.new_project_button.setFixedHeight(32)
         self.new_project_button.clicked.connect(self.choose_create_project)
         self.open_project_button = QPushButton(tr("切换 / 打开图片库"))
+        self.open_project_button.setProperty("entryAction", True)
         self.open_project_button.setFixedHeight(32)
         self.open_project_button.clicked.connect(self.choose_open_project)
         project_layout.addWidget(self.new_project_button)
@@ -498,7 +498,7 @@ class MainWindow(QMainWindow):
         settings_row.addWidget(QLabel(tr("最小尺寸")))
         self.min_width_spin = QSpinBox()
         self.min_height_spin = QSpinBox()
-        image_settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        image_settings = toolkit_settings()
         for spinbox, key, prefix in (
             (self.min_width_spin, "image_manager/min_width", tr("宽 ")),
             (self.min_height_spin, "image_manager/min_height", tr("高 ")),
@@ -554,7 +554,7 @@ class MainWindow(QMainWindow):
         self.library_filter_input.textChanged.connect(self.refresh_views)
         filter_row.addWidget(QLabel(tr("查找")))
         filter_row.addWidget(self.library_filter_input)
-        self.health_filter_combo = QComboBox()
+        self.health_filter_combo = CleanComboBox()
         for key in HEALTH_FILTER_TITLES:
             self.health_filter_combo.addItem(_health_filter_title(key), key)
         self.health_filter_combo.setToolTip(
@@ -759,12 +759,14 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel(tr("状态与日志 · 等待开始"))
         self.status_label.setObjectName("projectPath")
         root.addWidget(self.status_label)
+        self.content_widget = central
+        central.installEventFilter(self)
         self.setCentralWidget(central)
-        self._sync_actions()
+        self.refresh_views()
 
     def on_activated(self) -> None:
         if self.project is None:
-            settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+            settings = toolkit_settings()
             last_project = settings.value("image_manager/last_project", "", str)
             if last_project and (Path(last_project) / "image-project.json").is_file():
                 self.open_project(Path(last_project), report_errors=False)
@@ -807,9 +809,7 @@ class MainWindow(QMainWindow):
 
     def _set_project(self, project: ImageProject) -> None:
         self.project = project
-        QSettings("Doc Media Toolkit", "Doc Media Toolkit").setValue(
-            "image_manager/last_project", str(project.root)
-        )
+        toolkit_settings().setValue("image_manager/last_project", str(project.root))
         self.project_path.setText(
             f"{tr('当前图片库：')}{project.data['name']}{tr(' · ')}{project.root}"
         )
@@ -826,7 +826,7 @@ class MainWindow(QMainWindow):
         self.refresh_views()
 
     def _minimum_size_changed(self, key: str, value: int) -> None:
-        QSettings("Doc Media Toolkit", "Doc Media Toolkit").setValue(key, value)
+        toolkit_settings().setValue(key, value)
         if self.project is not None:
             self.refresh_views()
 
@@ -1246,11 +1246,16 @@ class MainWindow(QMainWindow):
         except Exception:
             return QPixmap()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self.update_responsive_layout(event.size().width())
-        if self.selected_asset() is not None:
-            self.refresh_detail()
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        # The shell takes the central widget; the original window no longer resizes.
+        if (
+            watched is getattr(self, "content_widget", None)
+            and event.type() == QEvent.Resize
+        ):
+            self.update_responsive_layout(event.size().width())
+            if self.selected_asset() is not None:
+                self.refresh_detail()
+        return super().eventFilter(watched, event)
 
     def edit_selected(self) -> None:
         asset = self.selected_asset()
@@ -1351,7 +1356,7 @@ class MainWindow(QMainWindow):
         if asset is None or self.project is None or config is None:
             self.show_error(tr("请先在顶栏设置中配置支持图片输入的 AI。"))
             return
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         privacy_key = f"ai/privacy_confirmed/{privacy_scope(config)}"
         if not settings.value(privacy_key, False, bool):
             sent_content = (

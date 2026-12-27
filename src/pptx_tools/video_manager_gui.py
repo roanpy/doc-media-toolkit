@@ -13,17 +13,15 @@ from typing import Any
 from PySide6.QtCore import (
     QEvent,
     QObject,
-    QSettings,
+    Qt,
     QThread,
     QTimer,
-    Qt,
     QUrl,
     Signal,
     Slot,
 )
 from PySide6.QtGui import (
     QBrush,
-    QColor,
     QDesktopServices,
     QDragEnterEvent,
     QDragMoveEvent,
@@ -66,10 +64,13 @@ from PySide6.QtWidgets import (
 )
 
 from pptx_output_watermark.process_utils import terminate_active_processes
-from pptx_tools.manager_i18n import tr
 from pptx_tools.app_logging import configure_app_logging, log_directory
+from pptx_tools.appearance import apply_sheet, ui_color
+from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
@@ -88,7 +89,6 @@ from pptx_tools.video_manager import (
     normalize_library_category,
     plan_backfill_action,
 )
-
 
 LOGGER = logging.getLogger("pptx_tools.video_manager_gui")
 REVIEW_TAGS_ROLE = int(Qt.ItemDataRole.UserRole) + 1
@@ -249,7 +249,7 @@ class VideoMatchDialog(QDialog):
         self.setWindowTitle(tr("确认视频匹配"))
         self.setMinimumSize(760, 500)
         self.resize(920, 600)
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
         self.item = item
         self.selected_family_id: str | None = None
         self.create_new_family = False
@@ -378,9 +378,10 @@ class VideoMatchDialog(QDialog):
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setMinimumHeight(120)
         label.setMaximumHeight(170)
-        label.setStyleSheet(
+        apply_sheet(
+            label,
             "background:#0f1720;color:#94a3b8;"
-            "border:1px solid #334155;border-radius:8px;"
+            "border:1px solid #334155;border-radius:8px;",
         )
         return label
 
@@ -443,7 +444,7 @@ class PptxUpgradeReviewDialog(QDialog):
         self.families = families
         self.plans: dict[str, dict[str, Any]] = {}
         self._loading = False
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
@@ -472,7 +473,7 @@ class PptxUpgradeReviewDialog(QDialog):
         summary.setWordWrap(True)
         layout.addWidget(summary)
 
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         tier_row = QHBoxLayout()
         tier_row.addWidget(QLabel(tr("回填质量")))
         self.tier_combo = QComboBox()
@@ -865,7 +866,7 @@ class CleanupDialog(QDialog):
         self.setWindowTitle(tr("整理视频库"))
         self.setMinimumSize(760, 500)
         self.resize(920, 600)
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
         self.groups = groups
         self.group_radios: list[dict[str, Any]] = []
 
@@ -929,8 +930,8 @@ class CleanupDialog(QDialog):
         group_item = QTreeWidgetItem(self.tree, [group["title"], *([""] * 6)])
         group_item.setFirstColumnSpanned(True)
         group_item.setToolTip(0, group["title"])
-        group_item.setForeground(0, QColor("#f8fafc"))
-        group_item.setBackground(0, QBrush(QColor("#152235")))
+        group_item.setForeground(0, ui_color("#f8fafc"))
+        group_item.setBackground(0, QBrush(ui_color("#152235")))
         candidate_items: dict[str, QRadioButton] = {}
         candidate_group = QButtonGroup(self)
         candidate_group.setExclusive(True)
@@ -1243,7 +1244,7 @@ class PendingCleanupDialog(QDialog):
         self.setWindowTitle(tr("待清理目录"))
         self.setMinimumSize(720, 440)
         self.resize(860, 540)
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(12)
@@ -1388,7 +1389,7 @@ class LibraryHealthDialog(QDialog):
         self.setWindowTitle(tr("视频库体检"))
         self.setMinimumSize(760, 500)
         self.resize(900, 600)
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
@@ -1468,9 +1469,9 @@ class LibraryHealthDialog(QDialog):
         severity_order = {"error": 0, "warning": 1, "info": 2}
         severity_text = {"error": tr("错误"), "warning": tr("警告"), "info": tr("信息")}
         severity_color = {
-            "error": QColor("#fb7185"),
-            "warning": QColor("#fbbf24"),
-            "info": QColor("#94a3b8"),
+            "error": ui_color("#fb7185"),
+            "warning": ui_color("#fbbf24"),
+            "info": ui_color("#94a3b8"),
         }
         for code, issues in sorted(
             grouped.items(),
@@ -1588,7 +1589,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.setMinimumSize(880, 560)
         self.resize(960, 620)
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         self.project: VideoProject | None = None
         self.input_paths: list[Path] = []
         self.is_running = False
@@ -1654,6 +1655,7 @@ class MainWindow(QMainWindow):
         self.new_project_button = QPushButton(tr("新建视频库"))
         self.new_project_button.clicked.connect(self.choose_new_project)
         self.open_project_button = QPushButton(tr("切换 / 打开视频库"))
+        self.open_project_button.setProperty("entryAction", True)
         self.open_project_button.setFixedHeight(32)
         self.open_project_button.setToolTip(
             tr("每个目录都是独立视频库；可按客户、主题或项目建立多个库。")
@@ -1808,7 +1810,7 @@ class MainWindow(QMainWindow):
         quality_label.setObjectName("fieldLabel")
         action_row.addWidget(quality_label)
 
-        self.source_quality_combo = QComboBox()
+        self.source_quality_combo = CleanComboBox()
         self.source_quality_combo.addItem(tr("兼容 MP4（最高 1080p）"), "1080p")
         self.source_quality_combo.addItem(tr("兼容 MP4（保留分辨率）"), "mp4")
         self.source_quality_combo.addItem(tr("保留原片"), "original")
@@ -2160,7 +2162,7 @@ class MainWindow(QMainWindow):
         self.library_filter_input.setMaximumWidth(320)
         self.library_filter_input.textChanged.connect(self._apply_library_filter)
         filter_row.addWidget(self.library_filter_input)
-        self.attention_filter_combo = QComboBox()
+        self.attention_filter_combo = CleanComboBox()
         self.attention_filter_combo.addItem(tr("全部视频"), "all")
         self.attention_filter_combo.addItem(tr("待核对"), "review")
         self.attention_filter_combo.addItem(tr("无 PPTX 关联"), "unlinked")
@@ -2614,12 +2616,12 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle(f"{family['name']}{tr(' · 封面预览')}")
         dialog.setMinimumSize(720, 480)
         dialog.resize(900, 600)
-        dialog.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(dialog, MEDIA_MANAGER_STYLESHEET)
         layout = QVBoxLayout(dialog)
         preview = ResponsiveVideoThumbnail(tr("正在生成封面"))
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setStyleSheet(
-            "background:#0b1017;border:1px solid #334155;border-radius:10px;"
+        apply_sheet(
+            preview, "background:#0b1017;border:1px solid #334155;border-radius:10px;"
         )
         layout.addWidget(preview, 1)
         source = self.project.root / str(target.get("path") or "")
@@ -2821,7 +2823,7 @@ class MainWindow(QMainWindow):
         return sorted(families, key=metrics, reverse=self.library_sort_descending)
 
     def _apply_style(self) -> None:
-        self.setStyleSheet(MEDIA_MANAGER_STYLESHEET)
+        apply_sheet(self, MEDIA_MANAGER_STYLESHEET)
 
     def _update_action_states(self) -> None:
         project_ready = self.project is not None and not self.is_running
@@ -3337,8 +3339,6 @@ class MainWindow(QMainWindow):
                 font = family_item.font(column)
                 font.setBold(True)
                 family_item.setFont(column, font)
-                family_item.setForeground(column, QColor("#f1f5f9"))
-                family_item.setBackground(column, QBrush(QColor("#152235")))
                 family_item.setToolTip(column, family_item.text(column))
             family_item.setData(0, Qt.ItemDataRole.UserRole, family["id"])
             family_item.setData(
@@ -3389,7 +3389,6 @@ class MainWindow(QMainWindow):
                 child.setData(0, Qt.ItemDataRole.UserRole, family["id"])
                 child.setData(1, Qt.ItemDataRole.UserRole, variant["id"])
                 for column in range(self.video_tree.columnCount()):
-                    child.setForeground(column, QColor("#b8c4d4"))
                     child.setToolTip(column, child.text(column))
                 origins = variant.get("origin_paths", [])
                 if origins:

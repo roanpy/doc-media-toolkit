@@ -19,13 +19,13 @@ from PySide6.QtCore import (
     QRect,
     QSettings,
     QSize,
+    Qt,
     QThread,
     QTimer,
-    Qt,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import (
-    QColor,
     QDragEnterEvent,
     QDragMoveEvent,
     QDropEvent,
@@ -37,20 +37,19 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFileIconProvider,
     QFrame,
     QGridLayout,
-    QHeaderView,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListView,
-    QListWidgetItem,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QProgressBar,
     QPushButton,
@@ -62,22 +61,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pptx_video_compactor import (
-    CancelledError,
-    IMAGE_EXTENSIONS,
-    IMAGE_QUALITY_RULES,
-    PROFILE_QUALITY_RULES,
-    VIDEO_EXTENSIONS,
-    compact_input_path,
-    compact_failed_assets_into_output,
-    is_experimental_runtime,
-    load_json_file,
+from pptx_output_watermark.runtime_temp import (
+    cleanup_stale_runtime_entries,
+    register_runtime_dir,
 )
 from pptx_quality_audit import QualityAuditWorker
 from pptx_tools.app_logging import application_data_directory, configure_app_logging
-from pptx_tools.language import detect_language as detect_system_language
+from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.image_manager import ImageProject
+from pptx_tools.language import detect_language as detect_system_language
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
+    paint_empty_queue,
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
@@ -88,6 +84,17 @@ from pptx_tools.video_manager import (
     VideoProject,
     normalize_library_category,
     sha256_file,
+)
+from pptx_video_compactor import (
+    IMAGE_EXTENSIONS,
+    IMAGE_QUALITY_RULES,
+    PROFILE_QUALITY_RULES,
+    VIDEO_EXTENSIONS,
+    CancelledError,
+    compact_failed_assets_into_output,
+    compact_input_path,
+    is_experimental_runtime,
+    load_json_file,
 )
 
 LOGGER = logging.getLogger("pptx_video_compactor_gui")
@@ -107,7 +114,7 @@ def app_settings() -> QSettings:
         if is_experimental_runtime()
         else "Doc Media Toolkit"
     )
-    return QSettings(name, name)
+    return toolkit_settings(name)
 
 
 def resource_root() -> Path:
@@ -118,15 +125,16 @@ def resource_root() -> Path:
 
 
 def cleanup_stale_runtime_temp_dirs(max_age_hours: int = 24) -> None:
-    cutoff = time.time() - max_age_hours * 3600
-    temp_root = Path(tempfile.gettempdir())
-    for pattern in ("pptx_incremental_*", "pptx_audit_*", "pptx_compact_*"):
-        for path in temp_root.glob(pattern):
-            try:
-                if path.is_dir() and path.stat().st_mtime < cutoff:
-                    shutil.rmtree(path, ignore_errors=True)
-            except OSError:
-                pass
+    cleanup_stale_runtime_entries(
+        patterns=("pptx_audit_*", "pptx_compact_*", "dmt-compression-session-*"),
+        max_age_hours=max_age_hours,
+    )
+
+
+def _report_directory() -> tempfile.TemporaryDirectory:
+    session = tempfile.TemporaryDirectory(prefix="dmt-compression-session-")
+    register_runtime_dir(Path(session.name), purpose="compression reports")
+    return session
 
 
 def format_file_size(size_bytes: int) -> str:
@@ -294,9 +302,9 @@ STRINGS = {
             "9. 双击完成、跳过、失败或已停止条目，可切回待处理。\n"
             "10. 过程视频默认在临时目录，成功或停止会清理；普通错误才会在源文件旁保留诊断目录。"
         ),
-        "optimize_prompt_restore": "💡 已提至高保真后仍有 {count} 个素材低于阈值；没有更高的压缩档位，将保留当前压缩结果。",
-        "optimize_terminal_original": "⛔ 有 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。建议降低 SSIM 阈值，或替换源素材。",
-        "optimize_terminal_mixed": "⛔ 其中 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。",
+        "optimize_prompt_restore": "已提至高保真后仍有 {count} 个素材低于阈值；没有更高的压缩档位，将保留当前压缩结果。",
+        "optimize_terminal_original": "有 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。建议降低 SSIM 阈值，或替换源素材。",
+        "optimize_terminal_mixed": "其中 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。",
         "ok_button": "知道了",
         "continue_button": "继续",
         "preset_button": "留空按预设",
@@ -309,10 +317,10 @@ STRINGS = {
         "settings_title": "Compression",
         "target_label": "Target size (MB)",
         "target_group_label": "Size (MB)",
-        "target_placeholder": "Blank = presets",
+        "target_placeholder": "Optional",
         "queue_title": "Files",
-        "empty_queue": "Drop PPTX, images, videos, or documents here",
-        "empty_queue_hint": "Supports drag & drop, multi-select, and Delete; documents = DOCX/PDF/XLSX",
+        "empty_queue": "Drop files here",
+        "empty_queue_hint": "PPTX, DOCX, PDF, XLSX, images and videos",
         "estimate_label": "Est.",
         "queued_marker": "Queued",
         "running_marker": "Processing",
@@ -342,8 +350,8 @@ STRINGS = {
         "run": "Run",
         "audit_button": "Audit",
         "optimize_button": "Optimize",
-        "auto_optimize": "Audit && optimize after compression",
-        "target_gpu": "GPU for target size",
+        "auto_optimize": "Auto-tune",
+        "target_gpu": "Target GPU",
         "target_gpu_tooltip": "Off by default. Target-size jobs try GPU first and fall back to CPU per asset.",
         "auto_optimize_tooltip": "Audit after compression; automatically optimize and re-audit PPTX files below the threshold.",
         "skip_compressed": "Skip already compressed",
@@ -457,9 +465,9 @@ STRINGS = {
             "8. Compress changes to Stop while running; starting again continues unfinished files.\n"
             "9. Double-click a done, skipped, failed, or stopped item to mark it pending."
         ),
-        "optimize_prompt_restore": "💡 {count} asset(s) are still below the threshold after the High preset. There is no higher compressed preset, so the current result will be kept.",
-        "optimize_terminal_original": "⛔ {count} asset(s) are still below the threshold at the High preset. The compressed result was kept; lower the SSIM threshold or replace the source media.",
-        "optimize_terminal_mixed": "⛔ {count} asset(s) are still below the threshold at the High preset. The compressed results were kept and will not be retried automatically.",
+        "optimize_prompt_restore": "{count} asset(s) are still below the threshold after the High preset. There is no higher compressed preset, so the current result will be kept.",
+        "optimize_terminal_original": "{count} asset(s) are still below the threshold at the High preset. The compressed result was kept; lower the SSIM threshold or replace the source media.",
+        "optimize_terminal_mixed": "{count} asset(s) are still below the threshold at the High preset. The compressed results were kept and will not be retried automatically.",
         "ok_button": "OK",
         "continue_button": "Continue",
         "preset_button": "Use preset",
@@ -605,54 +613,7 @@ class FileListWidget(QListWidget):
         if self.count() != 0 or not self._empty_message:
             return
 
-        viewport = self.viewport()
-        rect = viewport.rect().adjusted(22, 18, -22, -18)
-        if rect.width() <= 0 or rect.height() <= 0:
-            return
-
-        card_width = min(420, rect.width())
-        card_height = min(116, rect.height())
-        card_rect = QRect(0, 0, card_width, card_height)
-        card_rect.moveCenter(rect.center())
-
-        painter = QPainter(viewport)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#334155"), 1, Qt.PenStyle.DashLine))
-        painter.setBrush(QColor("#0d1620"))
-        painter.drawRoundedRect(card_rect, 14, 14)
-
-        title_rect = card_rect.adjusted(14, 22, -14, -58)
-        title_font = painter.font()
-        title_font.setPixelSize(12)
-        title_font.setBold(True)
-        painter.setFont(title_font)
-        painter.setPen(QColor("#cbd5e1"))
-        painter.drawText(
-            title_rect,
-            int(
-                Qt.AlignmentFlag.AlignHCenter
-                | Qt.AlignmentFlag.AlignVCenter
-                | Qt.TextFlag.TextWordWrap
-            ),
-            self._empty_message,
-        )
-
-        if self._empty_hint:
-            hint_rect = card_rect.adjusted(12, 66, -12, -12)
-            hint_font = painter.font()
-            hint_font.setPixelSize(11)
-            hint_font.setBold(False)
-            painter.setFont(hint_font)
-            painter.setPen(QColor("#64748b"))
-            painter.drawText(
-                hint_rect,
-                int(
-                    Qt.AlignmentFlag.AlignHCenter
-                    | Qt.AlignmentFlag.AlignTop
-                    | Qt.TextFlag.TextWordWrap
-                ),
-                self._empty_hint,
-            )
+        paint_empty_queue(self.viewport(), self._empty_message, self._empty_hint)
 
 
 class ElidedLabel(QLabel):
@@ -678,28 +639,12 @@ class ElidedLabel(QLabel):
         )
 
 
-class CleanComboBox(QComboBox):
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor("#f8fafc" if self.isEnabled() else "#94a3b8")
-        pen = QPen(color, 2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        center_x = self.width() - 18
-        center_y = self.height() // 2 + 1
-        painter.drawLine(center_x - 5, center_y - 4, center_x, center_y + 1)
-        painter.drawLine(center_x, center_y + 1, center_x + 5, center_y - 4)
-
-
 class CleanDoubleSpinBox(QDoubleSpinBox):
     def paintEvent(self, event) -> None:  # noqa: N802, ANN001
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor("#94a3b8" if self.isEnabled() else "#64748b")
+        color = ui_color("#94a3b8" if self.isEnabled() else "#64748b")
         pen = QPen(color, 1.6)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -769,11 +714,7 @@ class CompressionWorker(QObject):
         self.standard_encoder_strategy = standard_encoder_strategy
         self.skip_compressed = skip_compressed
         self.compression_history_root = compression_history_root
-        self._owned_reports = (
-            tempfile.TemporaryDirectory(prefix="dmt-compression-session-")
-            if report_root is None
-            else None
-        )
+        self._owned_reports = _report_directory() if report_root is None else None
         self.report_root = Path(report_root or self._owned_reports.name)
         self.cancel_requested = False
         self.asset_pre_encoded_map: dict[Path, dict[str, str]] | None = None
@@ -1089,7 +1030,8 @@ class StyledDialog(QDialog):
             button_row.addWidget(button)
         layout.addLayout(button_row)
 
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QDialog#styledDialog {
                 background: #0b1017;
@@ -1106,7 +1048,7 @@ class StyledDialog(QDialog):
             }
             QPushButton {
                 background: #18212d;
-                color: #ffffff;
+                color: #f8fafc;
                 border: 1px solid #334155;
                 border-radius: 10px;
                 padding: 6px 14px;
@@ -1125,7 +1067,7 @@ class StyledDialog(QDialog):
                 background: #ea580c;
             }
             """
-            + SHARED_DIALOG_QSS
+            + SHARED_DIALOG_QSS,
         )
 
         # We use QTimer in showEvent instead of __init__ to beat macOS window cascading.
@@ -1195,11 +1137,13 @@ class MainWindow(QMainWindow):
         self.file_statuses: dict[Path, str] = {}
         self.output_paths: dict[Path, Path] = {}
         self.failed_audits = {}
+        self.audit_thread: QThread | None = None
+        self.audit_worker: QualityAuditWorker | None = None
+        self.audit_queue: list[Path] = []
+        self._audit_targets: set[Path] = set()
         self.forced_candidates: list[Path] = []
         self.session_report_paths: set[Path] = set()
-        self._report_session = tempfile.TemporaryDirectory(
-            prefix="dmt-compression-session-"
-        )
+        self._report_session = _report_directory()
         self.report_paths: dict[Path, Path] = {}
         self.audit_sources: dict[Path, Path] = {}
         self.active_path: Path | None = None
@@ -1227,9 +1171,10 @@ class MainWindow(QMainWindow):
                 else "Experimental · isolated settings · _experimental outputs"
             )
             experimental_banner.setAlignment(Qt.AlignCenter)
-            experimental_banner.setStyleSheet(
+            apply_sheet(
+                experimental_banner,
                 "background:#7c2d12;color:#fff7ed;padding:5px 8px;font-weight:700;"
-                "border-radius:6px;"
+                "border-radius:6px;",
             )
             root.addWidget(experimental_banner)
 
@@ -1271,8 +1216,11 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.help_button, 0, Qt.AlignRight | Qt.AlignVCenter)
         root.addWidget(header)
 
-        body_row = QHBoxLayout()
-        body_row.setSpacing(10)
+        workspace = QFrame()
+        workspace.setObjectName("workspace")
+        body_row = QHBoxLayout(workspace)
+        body_row.setContentsMargins(0, 0, 0, 0)
+        body_row.setSpacing(0)
         self.body_layout = body_row
         left_column = QVBoxLayout()
         left_column.setSpacing(8)
@@ -1317,6 +1265,7 @@ class MainWindow(QMainWindow):
         queue_buttons.setContentsMargins(0, 0, 0, 0)
         queue_buttons.setSpacing(7)
         self.pick_button = QPushButton(self.text["pick_file"])
+        self.pick_button.setProperty("entryAction", True)
         self.pick_button.setObjectName("secondaryButton")
         self.pick_button.setMinimumHeight(control_row_height)
         self.pick_button.clicked.connect(self.choose_file)
@@ -1374,7 +1323,7 @@ class MainWindow(QMainWindow):
         assessment_row_primary_widget.setMinimumHeight(control_row_height)
         assessment_controls = QHBoxLayout(assessment_row_primary_widget)
         assessment_controls.setContentsMargins(0, 0, 0, 0)
-        assessment_controls.setSpacing(16)
+        assessment_controls.setSpacing(16 if self.language == "zh" else 8)
         assessment_controls.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.assessment_row_primary_widget = assessment_row_primary_widget
         self.assessment_controls_layout = assessment_controls
@@ -1554,15 +1503,15 @@ class MainWindow(QMainWindow):
         self.standard_encoder_select = CleanComboBox()
         self.standard_encoder_select.setMinimumHeight(control_row_height)
         self.standard_encoder_select.addItem(
-            "自动硬件" if self.language == "zh" else "Auto hardware",
+            "自动硬件" if self.language == "zh" else "Auto",
             "auto",
         )
         self.standard_encoder_select.addItem(
-            "仅 CPU" if self.language == "zh" else "CPU only",
+            "仅 CPU" if self.language == "zh" else "CPU",
             "cpu",
         )
         self.standard_encoder_select.addItem(
-            "优先 GPU" if self.language == "zh" else "Prefer GPU",
+            "优先 GPU" if self.language == "zh" else "GPU first",
             "gpu",
         )
         saved_encoder_strategy = settings.value(
@@ -1750,7 +1699,6 @@ class MainWindow(QMainWindow):
         assessment_controls.addWidget(self.image_threshold_spinbox)
         assessment_actions_layout.addWidget(self.audit_button)
         assessment_actions_layout.addWidget(self.optimize_button)
-        assessment_actions_layout.addWidget(self.skip_compressed_checkbox)
         assessment_actions_layout.addWidget(self.forced_button)
         assessment_actions_layout.addStretch(1)
         self.assessment_primary_controls = (
@@ -1881,6 +1829,7 @@ class MainWindow(QMainWindow):
         results_title.setObjectName("sectionTitle")
         details_header.addWidget(results_title)
         details_header.addStretch(1)
+        details_header.addWidget(self.skip_compressed_checkbox)
         details_header.addWidget(self.assessment_row_actions_widget)
         self.details_header = details_header
 
@@ -1962,7 +1911,7 @@ class MainWindow(QMainWindow):
         self.right_pane = right_pane
         body_row.addWidget(left_pane, 0)
         body_row.addWidget(right_pane, 1)
-        root.addLayout(body_row, 1)
+        root.addWidget(workspace, 1)
 
         self.log_shelf = QPushButton(
             "状态与日志 · 等待开始"
@@ -2013,7 +1962,8 @@ class MainWindow(QMainWindow):
         self.log_hover_timer.setInterval(1000)
         self.log_hover_timer.timeout.connect(self.show_log_drawer_after_hover)
 
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QMainWindow, QWidget#central { background: #0b1017; }
             QLabel {
@@ -2092,6 +2042,7 @@ class MainWindow(QMainWindow):
             QLineEdit {
                 padding: 0 10px;
             }
+            QComboBox { padding: 0 2px 0 8px; }
             QDoubleSpinBox {
                 padding: 0 20px 0 8px;
             }
@@ -2166,7 +2117,7 @@ class MainWindow(QMainWindow):
             }
             QPushButton {
                 background: #18212d;
-                color: #ffffff;
+                color: #f8fafc;
                 border: 1px solid #334155;
                 border-radius: 8px;
                 padding: 4px 10px;
@@ -2436,7 +2387,7 @@ class MainWindow(QMainWindow):
                 font-size: 11px;
             }
             """
-            + SHARED_MAIN_QSS
+            + SHARED_MAIN_QSS,
         )
         for control in (
             self.pick_button,
@@ -2486,7 +2437,7 @@ class MainWindow(QMainWindow):
             self.set_files([Path(path) for path in selected])
 
     def set_files(self, paths: list[Path]) -> None:
-        if self.is_running:
+        if self.is_running or self.audit_thread is not None:
             return
         seen: set[Path] = set()
         resolved_paths: list[Path] = []
@@ -2779,6 +2730,9 @@ class MainWindow(QMainWindow):
             self.file_statuses = {path: "pending" for path in self.input_paths}
             self.cleanup_session_reports()
             self.output_paths.clear()
+            self.failed_audits.clear()
+            self.optimize_button.setEnabled(False)
+            self.audit_button.setEnabled(False)
             self.current_file_label.setText(
                 self.text["ready_status"].format(count=len(self.input_paths))
             )
@@ -2833,7 +2787,7 @@ class MainWindow(QMainWindow):
         ]
 
     def remove_selected_files(self) -> None:
-        if self.is_running:
+        if self.is_running or self.audit_thread is not None:
             return
         selected_paths = {
             Path(item.data(Qt.ItemDataRole.UserRole))
@@ -2847,6 +2801,7 @@ class MainWindow(QMainWindow):
         ]
         for path in selected_paths:
             self.file_statuses.pop(path, None)
+            self.failed_audits.pop(path, None)
             output_path = self.output_paths.pop(path, None)
             if output_path is not None:
                 report = self.report_paths.pop(output_path, None)
@@ -2855,6 +2810,8 @@ class MainWindow(QMainWindow):
                     self.cleanup_report_path(report)
         self.refresh_file_list()
         self.refresh_info_text()
+        self.update_audit_button_state()
+        self.optimize_button.setEnabled(bool(self.failed_audits))
         if self.input_paths:
             self.current_file_label.setText(
                 self.text["ready_status"].format(count=len(self.input_paths))
@@ -2949,11 +2906,20 @@ class MainWindow(QMainWindow):
     def refresh_archive_summary(self) -> None:
         if not hasattr(self, "archive_summary_label"):
             return
-        video = self.archive_mode_select.currentText()
+        off = "关闭" if self.language == "zh" else "Off"
+        video = (
+            off
+            if self.archive_mode_select.currentData() == "off"
+            else self.archive_mode_select.currentText()
+        )
         video_root = self.configured_video_library_root()
         if self.archive_mode_select.currentData() != "off" and video_root is not None:
             video = f"{video} → {video_root.name}"
-        image = self.image_archive_mode_select.currentText()
+        image = (
+            off
+            if self.image_archive_mode_select.currentData() == "off"
+            else self.image_archive_mode_select.currentText()
+        )
         image_root = self.configured_image_library_root()
         if (
             self.image_archive_mode_select.currentData() != "off"
@@ -3003,6 +2969,16 @@ class MainWindow(QMainWindow):
         self.run_button.setText(self.text["stop"] if running else self.text["run"])
         self.run_button.setProperty("mode", "stop" if running else "run")
         self.restyle_widget(self.run_button)
+        self._lock_job_options(running)
+        self.update_remove_button_state()
+        self.update_audit_button_state()
+        self.sync_run_button_state()
+        self.refresh_log_shelf()
+        if running:
+            self.optimize_button.setDisabled(True)
+            self.show_log_drawer()
+
+    def _lock_job_options(self, running: bool) -> None:
         self.pick_button.setDisabled(running)
         self.target_input.setDisabled(running)
         self.profile_select.setDisabled(running)
@@ -3032,12 +3008,6 @@ class MainWindow(QMainWindow):
             self.forced_button.setDisabled(running or not self.forced_candidates)
         self.video_threshold_spinbox.setDisabled(running)
         self.image_threshold_spinbox.setDisabled(running)
-        self.update_remove_button_state()
-        self.update_audit_button_state()
-        self.sync_run_button_state()
-        self.refresh_log_shelf()
-        if running:
-            self.show_log_drawer()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         if (
@@ -3092,6 +3062,9 @@ class MainWindow(QMainWindow):
             - settings_margins.left()
             - settings_margins.right()
             - self.settings_card.frameWidth() * 2
+        )
+        self.assessment_controls_layout.setSpacing(
+            8 if self.language == "en" or assessment_width < 640 else 16
         )
         self._update_assessment_row_layout(
             assessment_width < self._assessment_row_required_width()
@@ -3262,7 +3235,8 @@ class MainWindow(QMainWindow):
         self.remove_button.setDisabled(self.is_running or not has_selection)
 
     def run_audit(self, target_paths: set[Path] | None = None) -> None:
-        self.failed_audits.clear()
+        if self.is_running or self.audit_thread is not None:
+            return
         done_items = []
         for i in range(self.file_list.count()):
             item = self.file_list.item(i)
@@ -3281,12 +3255,6 @@ class MainWindow(QMainWindow):
             self.append_log("没有已完成的文件可供评估。")
             return
 
-        self.audit_button.setDisabled(True)
-        self.run_button.setDisabled(True)
-        self.run_button.setToolTip(self.text.get("audit_button", "画质评估"))
-        self.file_list.setDisabled(True)
-        self.progress_bar.setValue(0)
-
         if target_paths is None:
             selected_done = [
                 item for item in self.file_list.selectedItems() if item in done_items
@@ -3302,14 +3270,36 @@ class MainWindow(QMainWindow):
         self.audit_queue = [
             Path(item.data(Qt.ItemDataRole.UserRole)) for item in targets
         ]
+        if not self.audit_queue:
+            return
+        self._audit_targets = set(self.audit_queue)
+        for source in self._audit_targets:
+            self.failed_audits.pop(source, None)
+        self.optimize_button.setEnabled(False)
+        self.audit_button.setDisabled(True)
+        self.run_button.setDisabled(True)
+        self.run_button.setToolTip(self.text["audit_button"])
+        self.file_list.setDisabled(True)
+        self.progress_bar.setValue(0)
         self._audit_next()
 
     def on_optimize_clicked(self) -> None:
         if not hasattr(self, "failed_audits") or not self.failed_audits:
             return
+        targets = self.failed_audits
+        if self._audit_targets:
+            targets = {
+                p: items for p, items in targets.items() if p in self._audit_targets
+            }
+        if not targets:
+            return
         self.optimize_button.setDisabled(True)
-        self.append_log(f"🚀 正在准备增量重试 ({len(self.failed_audits)} 个文件)...")
-        self.recompress_incremental(self.failed_audits)
+        self.append_log(
+            f"准备提档：{len(targets)} 个文件。"
+            if self.language == "zh"
+            else f"Optimizing {len(targets)} file(s)."
+        )
+        self.recompress_incremental(targets)
 
     def recompress_incremental(self, failed_audits: dict) -> None:
         from pathlib import Path
@@ -3343,21 +3333,6 @@ class MainWindow(QMainWindow):
             else current_image_profile
         )
 
-        self._suppress_settings_reset = True
-        try:
-            self.profile_select.setCurrentIndex(PRESET_OPTIONS.index(new_video_profile))
-            self.image_profile_select.setCurrentIndex(
-                IMAGE_PRESET_OPTIONS.index(new_image_profile)
-            )
-            self.target_input.clear()
-        finally:
-            self._suppress_settings_reset = False
-
-        self.append_log(
-            f"▶ 增量提档策略：视频({new_video_profile}), 图片({new_image_profile})。"
-            "低/中档失败项按高保真重压；高保真仍失败时保留压缩结果并停止。"
-        )
-
         incremental_patch_map: dict[Path, dict[str, object]] = {}
         incremental_retry_context: dict[Path, dict[str, object]] = {}
         retry_paths: list[Path] = []
@@ -3365,11 +3340,10 @@ class MainWindow(QMainWindow):
         for raw_input_pptx, failed_assets in failed_audits.items():
             source_key = Path(raw_input_pptx)
             input_pptx = source_key.expanduser().resolve()
-            report_path = self.output_paths.get(input_pptx) or self.output_paths.get(
+            output_pptx = self.output_paths.get(input_pptx) or self.output_paths.get(
                 source_key
             )
-            if report_path:
-                report_path = self.report_for_output(report_path)
+            report_path = self.report_for_output(output_pptx) if output_pptx else None
             if not report_path or not report_path.exists():
                 self.append_log(
                     f"无法提取增量缓存 {input_pptx.name}：找不到 report.json"
@@ -3384,13 +3358,16 @@ class MainWindow(QMainWindow):
                 )
                 continue
             output_pptx_str = report_data.get("output_pptx")
-            if not output_pptx_str or not Path(output_pptx_str).exists():
+            if (
+                not isinstance(output_pptx_str, str)
+                or output_pptx.is_symlink()
+                or not output_pptx.is_file()
+                or Path(output_pptx_str).resolve() != output_pptx.resolve()
+            ):
                 self.append_log(
-                    f"无法提取增量缓存 {input_pptx.name}：上一版输出文件不存在"
+                    f"输出缺失或与报告不匹配 / Output mismatch: {input_pptx.name}"
                 )
                 continue
-
-            output_pptx = Path(output_pptx_str)
             failed_paths = {r.media_path for r in failed_assets}
             if not failed_paths:
                 continue
@@ -3415,17 +3392,37 @@ class MainWindow(QMainWindow):
             self.append_log("没有可提档的文件：缺少上一版输出或 report.json。")
             self.cleanup_incremental_temp_dirs()
             self.update_audit_button_state()
+            self.optimize_button.setEnabled(bool(self.failed_audits))
             return
+
+        self._suppress_settings_reset = True
+        try:
+            self.profile_select.setCurrentIndex(PRESET_OPTIONS.index(new_video_profile))
+            self.image_profile_select.setCurrentIndex(
+                IMAGE_PRESET_OPTIONS.index(new_image_profile)
+            )
+            self.target_input.clear()
+        finally:
+            self._suppress_settings_reset = False
+
+        self.append_log(
+            f"增量提档策略：视频({new_video_profile}), 图片({new_image_profile})。"
+            "低/中档失败项按高保真重压；高保真仍失败时保留压缩结果并停止。"
+        )
 
         self.incremental_patch_map = incremental_patch_map
         self.incremental_retry_context = incremental_retry_context
-        self.input_paths = retry_paths
-        self.file_statuses = {path: "pending" for path in retry_paths}
+        # Only the failed subset is retried. Keep other files and their results visible.
         self.last_settings_signature = self.current_settings_signature()
         self.refresh_file_list()
         self.refresh_info_text()
         self.auto_audit_after_compression = True
-        self.start_job()
+        self.start_job(selected_paths=retry_paths)
+        if not self.is_running:
+            self.auto_audit_after_compression = False
+            self.incremental_patch_map = None
+            self.incremental_retry_context = {}
+            self.optimize_button.setEnabled(bool(self.failed_audits))
 
     def cleanup_incremental_temp_dirs(self) -> None:
         temp_dirs = getattr(self, "_incremental_temp_dirs", [])
@@ -3483,61 +3480,87 @@ class MainWindow(QMainWindow):
             self.cleanup_report_path(report_path)
 
     def _audit_next(self) -> None:
-        if not hasattr(self, "audit_queue") or not self.audit_queue:
-            self.update_audit_button_state()
-            self.file_list.setDisabled(False)
-            self.sync_run_button_state()
-            self.progress_bar.setValue(100)
-            self.append_log("=" * 40)
-            self.append_log("全部评估完成！")
-            if self.auto_optimize_checkbox.isChecked() and self.failed_audits:
-                self.on_optimize_clicked()
+        if self.audit_thread is not None:
             return
-
-        input_path = self.audit_queue.pop(0)
-        if input_path.suffix.lower() == ".pdf":
-            self.append_log(
-                f"PDF 不是 ZIP 结构，暂不支持画质评估，跳过: {input_path.name}"
+        for index, input_path in enumerate(self.audit_queue):
+            if input_path.suffix.lower() == ".pdf":
+                self.append_log(
+                    f"PDF 暂不支持画质评估，跳过: {input_path.name}"
+                    if self.language == "zh"
+                    else f"PDF quality audit unavailable: {input_path.name}"
+                )
+                continue
+            output_path = self.output_paths.get(input_path)
+            if output_path is None or not self.report_for_output(output_path).is_file():
+                self.append_log(
+                    f"找不到对应的报告文件，跳过评估: {input_path.name}"
+                    if self.language == "zh"
+                    else f"Missing audit report: {input_path.name}"
+                )
+                continue
+            audit_source = self.audit_sources.get(output_path, input_path)
+            if audit_source.resolve() == output_path.resolve():
+                self.append_log(
+                    "Cannot assess overwritten input without an original snapshot."
+                )
+                continue
+            del self.audit_queue[: index + 1]
+            self.append_log(f"SSIM · {input_path.name}")
+            self.audit_worker = QualityAuditWorker(
+                input_path,
+                output_path,
+                self.report_for_output(output_path),
+                original_source=audit_source,
             )
-            self._audit_next()
+            self.audit_thread = QThread(self)
+            self.audit_worker.moveToThread(self.audit_thread)
+            self.audit_thread.started.connect(self.audit_worker.run)
+            self.audit_worker.progress.connect(self.on_progress)
+            self.audit_worker.log.connect(self.append_log)
+            self.audit_worker.finished.connect(self._on_single_audit_finished)
+            self.audit_worker.finished.connect(self.audit_thread.quit)
+            self.audit_thread.finished.connect(self.audit_worker.deleteLater)
+            self.audit_thread.finished.connect(self._audit_thread_stopped)
+            self._lock_job_options(True)
+            self.remove_button.setDisabled(True)
+            self.audit_thread.start()
             return
-        output_path = self.output_paths.get(input_path)
-        if output_path:
-            report_path = self.report_for_output(output_path)
-        else:
-            report_path = input_path.with_name(f"{input_path.stem}.report.json")
 
-        if not report_path.exists():
-            self.append_log(f"找不到对应的报告文件，跳过评估: {input_path.name}")
-            self._audit_next()
-            return
-
-        self.append_log("=" * 40)
-        self.append_log(f"正在启动画质评估 (SSIM) - {input_path.name}")
-        self.append_log("=" * 40)
-
-        audit_source = self.audit_sources.get(output_path, input_path)
-        if output_path is not None and audit_source.resolve() == output_path.resolve():
-            self.append_log(
-                "Cannot assess overwritten input without an original snapshot."
-            )
-            self._audit_next()
-            return
-        self.audit_worker = QualityAuditWorker(
-            input_path, Path("dummy"), report_path, original_source=audit_source
+        self.audit_queue.clear()
+        self._lock_job_options(False)
+        self.file_list.setEnabled(True)
+        self.update_remove_button_state()
+        self.update_audit_button_state()
+        self.optimize_button.setEnabled(bool(self.failed_audits))
+        self.sync_run_button_state()
+        self.progress_bar.setValue(100)
+        self.append_log(
+            "评估队列已结束。" if self.language == "zh" else "Audit queue finished."
         )
+        try:
+            if (
+                self.auto_optimize_checkbox.isChecked()
+                and self._audit_targets.intersection(self.failed_audits)
+            ):
+                self.on_optimize_clicked()
+        finally:
+            self._audit_targets.clear()
 
-        self.audit_thread = QThread()
-        self.audit_worker.moveToThread(self.audit_thread)
-        self.audit_thread.started.connect(self.audit_worker.run)
-        self.audit_worker.finished.connect(self.audit_thread.quit)
-        self.audit_worker.finished.connect(self.audit_worker.deleteLater)
-        self.audit_thread.finished.connect(self.audit_thread.deleteLater)
-        self.audit_worker.progress.connect(self.on_progress)
-        self.audit_worker.log.connect(self.append_log)
-        self.audit_worker.finished.connect(self._on_single_audit_finished)
-        self.audit_thread.start()
+    @Slot()
+    def _audit_thread_stopped(self) -> None:
+        # finished() precedes deferred QObject cleanup. Keep both Python
+        # wrappers alive until Qt has actually drained the worker thread.
+        if self.audit_thread is None:
+            return
+        self.audit_thread.wait()
+        self.audit_thread.deleteLater()
+        cancelled = self.audit_worker is None or self.audit_worker.cancel_requested
+        self.audit_thread = None
+        self.audit_worker = None
+        if not cancelled:
+            self._audit_next()
 
+    @Slot(list)
     def _on_single_audit_finished(self, results: list) -> None:
         if not results:
             self.append_log("评估未产生结果。")
@@ -3548,20 +3571,18 @@ class MainWindow(QMainWindow):
 
             def score_to_grade(score: float) -> str:
                 if score >= 0.98:
-                    return "A+ (无损视觉)"
+                    return "A+"
                 if score >= 0.95:
-                    return "A (极优)"
+                    return "A"
                 if score >= 0.90:
-                    return "B (良好)"
-                return "C (明显有损)"
+                    return "B"
+                return "C"
 
             if videos:
                 avg_v = sum(v.ssim for v in videos) / len(videos)
                 min_v = min(videos, key=lambda x: x.ssim)
                 max_v = max(videos, key=lambda x: x.ssim)
-                self.append_log(
-                    f"▶ 综合视频画质: {score_to_grade(avg_v)} ({avg_v:.3f})"
-                )
+                self.append_log(f"综合视频画质: {score_to_grade(avg_v)} ({avg_v:.3f})")
                 self.append_log(
                     f"  - 最高: {max_v.ssim:.3f} ({Path(max_v.media_path).name})"
                 )
@@ -3571,13 +3592,11 @@ class MainWindow(QMainWindow):
 
             if images:
                 avg_i = sum(i.ssim for i in images) / len(images)
-                self.append_log(
-                    f"▶ 综合图片画质: {score_to_grade(avg_i)} ({avg_i:.3f})"
-                )
+                self.append_log(f"综合图片画质: {score_to_grade(avg_i)} ({avg_i:.3f})")
                 self.append_log(f"  - 共评估了 {len(images)} 张图片")
 
             if errors:
-                self.append_log(f"▶ {len(errors)} 个素材评估失败：")
+                self.append_log(f"{len(errors)} 个素材评估失败：")
                 for err in errors:
                     self.append_log(f"    - {err.media_path}: {err.error}")
 
@@ -3603,7 +3622,7 @@ class MainWindow(QMainWindow):
 
             if failed_assets:
                 self.append_log(
-                    f"💡 检测到 {len(failed_assets)} 个素材画质低于设定阈值"
+                    f"检测到 {len(failed_assets)} 个素材画质低于设定阈值"
                     f"（视频 {self.video_threshold_spinbox.value():.2f} / "
                     f"图片 {self.image_threshold_spinbox.value():.2f}）"
                 )
@@ -3645,24 +3664,18 @@ class MainWindow(QMainWindow):
                         )
                 else:
                     if can_incremental_optimize:
-                        self.append_log(
-                            "💡 您可以点击右上角的【提档优化】按钮，仅对受损素材升档重压。"
-                        )
+                        self.append_log("点击“提档优化”，只重新压缩未达标的素材。")
                     else:
                         self.append_log(
-                            "💡 独立图片/视频当前仅支持画质评估；提档优化仍只支持 PPTX。"
+                            "独立图片/视频当前仅支持画质评估；提档优化仍只支持 PPTX。"
                         )
 
                 if retryable_assets and can_incremental_optimize:
                     self.failed_audits[self.audit_worker.input_pptx] = retryable_assets
-                    self.optimize_button.setDisabled(False)
                 else:
                     self.failed_audits.pop(self.audit_worker.input_pptx, None)
-                    self.optimize_button.setDisabled(True)
-            elif retry_context:
-                self.append_log("✅ 增量提档后的复评已全部达标。")
-
-        self._audit_next()
+            elif retry_context and not errors and (videos or images):
+                self.append_log("增量提档后的复评已全部达标。")
 
     def run_or_stop(self) -> None:
         if self.is_running:
@@ -3715,6 +3728,8 @@ class MainWindow(QMainWindow):
         quality_mode: str = "safe",
         selected_paths: list[Path] | None = None,
     ) -> None:
+        if self.audit_thread is not None:
+            return
         if self.is_running:
             self.stop_job()
             return
@@ -4132,7 +4147,7 @@ class MainWindow(QMainWindow):
                 self.worker.cancel()
             except Exception:
                 pass
-        if hasattr(self, "audit_worker"):
+        if self.audit_worker is not None:
             try:
                 self.audit_worker.cancel()
             except Exception:

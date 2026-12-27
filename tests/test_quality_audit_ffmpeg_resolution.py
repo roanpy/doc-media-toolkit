@@ -171,6 +171,17 @@ class QualityAuditFfmpegResolutionTest(unittest.TestCase):
             self.assertEqual(result.status, "success")
             self.assertEqual(result.ssim, 1.0)
 
+    def test_pixel_comparison_checks_color_even_when_alpha_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = Path(tmp) / "a.png", Path(tmp) / "b.png"
+            for alpha in (255, 128, 0):
+                with self.subTest(alpha=alpha):
+                    Image.new("RGBA", (8, 8), (255, 0, 0, alpha)).save(left)
+                    Image.new("RGBA", (8, 8), (0, 0, 255, alpha)).save(right)
+                    self.assertFalse(
+                        QualityAuditWorker._images_are_pixel_identical(left, right)
+                    )
+
     def test_asset_paths_cannot_escape_audit_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             with self.assertRaisesRegex(ValueError, "超出评估目录"):

@@ -8,6 +8,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Exclude unused Pillow ImageMath modules from GUI and CLI bundles and
+  reject direct imports in lint. This mitigates
+  [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+  without disabling TIFF support. The locked Pillow 13.0.0 distribution
+  still contains the affected extension. Update the lock and retest when
+  a fixed release is available.
+
+### Desktop workflows
+
+- Unify the graphite and light workspaces. Center a single watermark sample
+  with an automatic background and keep navigation out of the empty queue.
+- Toggle light or dark appearance without losing work. Simplify watermark samples,
+  adapt preview controls and image filters to narrow windows, and correct Word help.
+- Keep unrelated audit results during partial rechecks. Automatic retries only
+  process the current selection; missing reports no longer reset compression settings.
+- Only reclaim expired, marked runtime directories after their owner exits. Leave
+  custom work directories, retained diagnostics and unmarked files alone.
+
+- Honor isolated INI preferences during GUI tests and screenshot capture. Both libraries
+  use the shell language and a dark alternate-row background.
+- Switch tools with labeled icons and native keyboard controls, without fading the workspace.
+  Keep watermark controls readable in compact windows and the skip-compressed option visible at all widths.
+- Check every RGBA channel before accepting a fallback perfect image score. Skip
+  unavailable audits without recursion and finish one audit thread before starting the next.
+- Keep unrelated rows during incremental retries and reject reports pointing to a different output file.
+
+### Security
+
 - Reject remote plaintext-HTTP AI endpoints before any request is sent. HTTP is
   now limited to loopback hosts (`localhost`, `127.0.0.1`, `::1`) because the API
   key and preview images travel in the request body.

@@ -14,7 +14,8 @@ LOGGER = logging.getLogger("pptx_tools.media_manager_ui")
 
 MEDIA_MANAGER_STYLESHEET = (
     """
-QMainWindow, QDialog, QWidget { background: #0b1017; color: #cbd5e1; font-size: 12px; }
+QMainWindow, QDialog, QMenu { background: #0b1017; }
+QWidget { color: #cbd5e1; font-size: 12px; }
 QFrame#headerCard { background: #111827; border: 1px solid #334155; border-radius: 10px; }
 QFrame#projectBar { background: #0f1720; border: 1px solid #273244; border-radius: 8px; }
 QFrame#headerCard QLabel, QLabel#pageSubtitle, QLabel#projectPath { background: transparent; }
@@ -28,7 +29,7 @@ QFrame#workflowFiles QLabel { background: transparent; border: 0; color: #cbd5e1
 QFrame#workflowFiles QPushButton#inputChip { background: #18212d; border: 1px solid #334155; border-radius: 5px; color: #f8fafc; padding: 4px 7px; font-size: 12px; }
 QFrame#workflowSettings { background: #0f1720; border: 1px solid #273244; border-radius: 6px; }
 QFrame#workflowSettings QComboBox, QFrame#workflowSettings QLineEdit { min-height: 26px; }
-QLabel#emptyState { background: #0f1720; border: 1px dashed #334155; border-radius: 8px; color: #94a3b8; padding: 20px; font-size: 12px; font-weight: 500; }
+QLabel#emptyState { background: transparent; border: 0; border-radius: 8px; color: #94a3b8; padding: 20px; font-size: 12px; font-weight: 500; }
 QFrame#videoDetailDrawer { background: #111827; border: 1px solid #334155; border-radius: 10px; }
 QFrame#videoDetailDrawer QLabel { background: transparent; }
 QLabel#detailTitle { color: #f8fafc; font-size: 16px; font-weight: 600; }
@@ -57,8 +58,8 @@ QDialog QDialogButtonBox QPushButton {
 QPushButton#dangerAction { background: #7f1d1d; border-color: #ef4444; color: white; }
 QPushButton#dangerAction:hover { background: #991b1b; }
 QPushButton#dangerAction:disabled { background: #111827; border-color: #27364a; color: #64748b; }
-QGroupBox { border: 1px solid #334155; border-radius: 8px; margin-top: 10px; padding-top: 8px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #fb923c; font-size: 14px; }
+QGroupBox { background: #0f1720; border: 1px solid #273244; border-radius: 8px; margin-top: 10px; padding-top: 8px; font-weight: 600; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #f8fafc; font-size: 14px; }
 QTreeWidget, QPlainTextEdit, QComboBox, QLineEdit { background: #0f1720; border: 1px solid #334155; border-radius: 6px; padding: 4px; font-size: 12px; }
 QTreeWidget:focus, QPlainTextEdit:focus, QComboBox:focus, QLineEdit:focus, QPushButton:focus { border: 1px solid #fb923c; }
 QMenu { background: #111827; color: #cbd5e1; border: 1px solid #334155; padding: 4px; font-size: 12px; }
@@ -66,6 +67,7 @@ QMenu::item { border-radius: 5px; padding: 5px 22px 5px 8px; }
 QMenu::item:selected { background: #243244; }
 QMenu::item:disabled { color: #64748b; }
 QMenu::separator { height: 1px; background: #334155; margin: 4px 6px; }
+QTreeWidget { alternate-background-color: #131f2d; }
 QTreeWidget::item { min-height: 28px; }
 QTreeWidget::item:selected { background: #12385f; color: white; }
 QHeaderView::section { background: #18212d; color: #cbd5e1; border: 0; padding: 6px 5px; font-size: 12px; font-weight: 600; }

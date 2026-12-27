@@ -1,33 +1,26 @@
 from __future__ import annotations
 
-import sys
 import os
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import (
-    Property,
-    QEasingCurve,
     QObject,
-    QPropertyAnimation,
-    QRectF,
     QSettings,
     QSize,
+    Qt,
     QThread,
     QTimer,
-    Qt,
     Signal,
     Slot,
 )
 from PySide6.QtGui import (
-    QColor,
-    QFont,
     QIcon,
     QKeySequence,
     QPainter,
-    QPixmap,
     QShortcut,
     QTextDocument,
 )
@@ -35,14 +28,14 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
     QApplication,
+    QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QCheckBox,
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -63,7 +56,18 @@ from PySide6.QtWidgets import (
 from pptx_output_watermark.process_utils import terminate_active_processes
 from pptx_tools import __version__
 from pptx_tools.app_logging import configure_app_logging
+from pptx_tools.appearance import (
+    apply_sheet,
+    is_light,
+    navigation_icon,
+    set_appearance,
+    source_sheet,
+    themed_sheet,
+    ui_color,
+)
 from pptx_tools.language import detect_language as detect_system_language
+from pptx_tools.manager_i18n import set_language
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
     SHARED_DIALOG_QSS,
     configure_ui_font,
@@ -123,7 +127,7 @@ STRINGS = {
         "watermark_help_title": "文档及媒体水印导出说明",
         "watermark_help_body": (
             "1. 拖入或添加一个或多个 DOCX / PDF / PPTX 文件。\n"
-            "2. DOCX / PDF 只能导出为 PDF；混合队列里即使全局选择 PPTX，也会按当前形式导出为 PDF。\n"
+            "2. 单独添加 DOCX 时，可选“DOCX 图片”只给内嵌图片加水印；如需整页水印，请选 PDF。\n"
             "3. 图片清晰度只作用于图片化 PDF / 图片化 PPTX；可编辑模式尽量保留原始图片与文档结构。\n"
             "4. 图片型 PPTX 可开启视频回贴；正式签名包将内置固定源码构建的 FFmpeg 8.1.2。\n"
             "5. Windows 按文件类型优先使用 PowerPoint/Word/WPS 导出 PDF，失败后再使用 LibreOffice；macOS 中 PPTX 可用 Keynote 兜底，DOCX 可用 Pages 兜底。\n"
@@ -145,11 +149,11 @@ STRINGS = {
         "app_name": "Doc Media Toolkit",
         "watermark_tab": "Watermark",
         "watermark_eyebrow": "DOC MEDIA TOOLKIT",
-        "watermark_title": "Document & Media Watermark Export",
-        "watermark_subtitle": "Batch process DOCX / PDF / PPTX / images / videos with watermark export",
+        "watermark_title": "Watermark Export",
+        "watermark_subtitle": "Mark documents, images and videos in batches",
         "video_tab": "Compression",
         "video_eyebrow": "DOC MEDIA TOOLKIT",
-        "video_title": "Document & Media Dynamic Compression",
+        "video_title": "Media Compression",
         "video_subtitle": "PPTX media compression with supporting document, image, and video inputs",
         "manager_tab": "Video Library",
         "manager_eyebrow": "DOC MEDIA TOOLKIT",
@@ -165,7 +169,7 @@ STRINGS = {
         "watermark_help_title": "Document & Media Watermark Export Help",
         "watermark_help_body": (
             "1. Drop or add one or more DOCX, PDF, or PPTX files.\n"
-            "2. DOCX and PDF can only export to PDF. In mixed queues, they still export as PDF even if the global format is PPTX.\n"
+            "2. For a Word-only queue, choose DOCX Images to watermark embedded images or PDF to mark whole pages.\n"
             "3. Image quality only applies to image-based PDF / image-based PPTX; editable modes keep original structure and source images where possible.\n"
             "4. Image-based PPTX video reinsertion uses the source-pinned FFmpeg 8.1.2 bundled with signed release packages.\n"
             "5. Windows tries PowerPoint/Word/WPS by source type first, then LibreOffice; on macOS, LibreOffice stays primary while PPTX can fall back to Keynote and DOCX can fall back to Pages.\n"
@@ -196,7 +200,7 @@ HELP_SECTIONS = {
             <h3>常用流程</h3>
             <ol>
               <li>拖入或点击添加 DOCX / PDF / PPTX，可一次处理多个文件。</li>
-              <li>选择输出格式：只有 PPTX 支持导出为 PPTX；DOCX / PDF 只会导出为 PDF。</li>
+              <li>只添加 Word 文档时，选“DOCX 图片”可保留 Word 布局；选 PDF 可为整页加水印。只有 PPTX 可导出为 PPTX。</li>
               <li>选择输出形式：可编辑尽量保留文本/矢量结构，图片化会把页面扁平为整页图片。</li>
               <li>设置水印内容、颜色、透明度、字号、间距、角度，然后点击开始导出。</li>
             </ol>
@@ -333,7 +337,7 @@ HELP_SECTIONS = {
             <h3>Workflow</h3>
             <ol>
               <li>Drop or add one or more DOCX, PDF, or PPTX files.</li>
-              <li>Choose the output format. Only PPTX sources can export as PPTX; DOCX and PDF always export as PDF.</li>
+              <li>For Word files, choose DOCX Images to preserve the layout or PDF for a full-page watermark. Only PPTX files can export as PPTX.</li>
               <li>Choose editable or image mode.</li>
               <li>Set watermark content, color, opacity, size, spacing, and angle.</li>
               <li>Click export. Outputs are saved beside the source file by default.</li>
@@ -455,6 +459,7 @@ HELP_EXTRA_SECTIONS = {
         "快速开始": """
             <h2>快速开始</h2>
             <p>先按目标选择工具，再添加文件。切换工具时会保留当前文件、设置和本次日志。</p>
+            <p>点击右上角的太阳或月亮切换浅色和深色。下次启动会沿用此设置，不影响预览底色和导出文件。</p>
             <h3>我应该用哪个工具？</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>水印导出</b></td><td>给 DOCX、PDF、PPTX、图片或视频添加水印并导出。</td></tr>
@@ -538,6 +543,7 @@ HELP_EXTRA_SECTIONS = {
         "Quick Start": """
             <h2>Quick Start</h2>
             <p>Choose a tool by outcome, then add files. Switching tools keeps the current files, settings, and session log.</p>
+            <p>Use the sun or moon at the top right to switch between light and dark. The app remembers this choice without changing preview backgrounds or exported files.</p>
             <h3>Choose a tool</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>Watermark</b></td><td>Add watermarks to documents and media, then export.</td></tr>
@@ -776,7 +782,8 @@ class HelpDialog(QDialog):
         self.body.setOpenExternalLinks(False)
         self.body.setAccessibleName("帮助正文" if language == "zh" else "Help content")
         self.body.document().setDefaultStyleSheet(
-            """
+            themed_sheet(
+                """
             body { color: #cbd5e1; font-size: 13px; line-height: 1.5; }
             h2 { color: #f8fafc; font-size: 24px; margin: 4px 0 10px; }
             h3 { color: #fb923c; font-size: 15px; margin: 18px 0 6px; }
@@ -787,6 +794,7 @@ class HelpDialog(QDialog):
             td { border-bottom: 1px solid #26394d; padding: 8px; }
             code { color: #dbeafe; background-color: #16283a; }
             """
+            )
         )
         content_layout.addWidget(self.body, 1)
         splitter.addWidget(content)
@@ -801,7 +809,7 @@ class HelpDialog(QDialog):
             group_font = group_item.font(0)
             group_font.setBold(True)
             group_item.setFont(0, group_font)
-            group_item.setForeground(0, QColor("#71849a"))
+            group_item.setForeground(0, ui_color("#71849a"))
             self.topic_tree.addTopLevelItem(group_item)
             group_item.setExpanded(True)
             for topic_title in topic_titles:
@@ -832,7 +840,8 @@ class HelpDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QDialog {
                 background: #07101a;
@@ -940,7 +949,7 @@ class HelpDialog(QDialog):
                 height: 0;
             }
             """
-            + SHARED_DIALOG_QSS
+            + SHARED_DIALOG_QSS,
         )
 
     def _select_topic(self, title: str) -> None:
@@ -1026,7 +1035,7 @@ class SettingsDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.language = language
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         self.test_thread: QThread | None = None
         self.test_worker: AIConnectionWorker | None = None
         self.setWindowTitle("全局设置" if language == "zh" else "Settings")
@@ -1188,7 +1197,8 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         actions.addWidget(buttons)
         root.addLayout(actions)
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             SHARED_DIALOG_QSS
             + """
 QFrame#settingsSection {
@@ -1205,7 +1215,7 @@ QDialog QTextEdit {
     border-radius: 7px;
     padding: 6px;
 }
-"""
+""",
         )
 
     def test_connection(self) -> None:
@@ -1341,11 +1351,23 @@ QDialog QTextEdit {
         return values
 
 
+class HeaderLabel(QLabel):
+    """Keep full text available to assistive technology and in the tooltip."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width())
+        painter.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter, text)
+
+
 class ToolSwitch(QWidget):
     currentChanged = Signal(int)
     SEGMENT_WIDTH = 100
     HEIGHT = 42
-    TRACK_INSET = 0.0
 
     def __init__(
         self, labels: list[str], language: str, parent: QWidget | None = None
@@ -1354,46 +1376,45 @@ class ToolSwitch(QWidget):
         self.labels = labels[:]
         self.language = language
         self._current_index = 0
-        self._hover_index = -1
-        self._knob_progress = 0.0
-        self.animation = QPropertyAnimation(self, b"knobProgress", self)
-        self.animation.setDuration(180)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("功能切换" if language == "zh" else "Tool switch")
-        self._update_accessible_description()
-        self.setMouseTracking(True)
-        self.setFixedSize(self.sizeHint())
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(
-            max(1, len(self.labels)) * self.SEGMENT_WIDTH + int(self.TRACK_INSET * 2),
-            self.HEIGHT,
-        )
+        self.group = QButtonGroup(self)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 3, 0, 3)
+        layout.setSpacing(3)
+        names = ("watermark", "compress", "videos", "images")
+        for index, label in enumerate(labels):
+            caption = label if language == "zh" else names[index].title()
+            button = QPushButton(caption, self)
+            button.setObjectName("toolSwitchButton")
+            button.setCheckable(True)
+            button.setAccessibleName(label)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setIcon(navigation_icon(names[index]))
+            button.setIconSize(QSize(16, 16))
+            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+            self.group.addButton(button, index)
+            layout.addWidget(button, 1)
+        self.group.idClicked.connect(self.set_current_index)
+        self.setFixedSize(self.SEGMENT_WIDTH * len(labels), self.HEIGHT)
+        self.force_current_index(0)
 
     def current_index(self) -> int:
         return self._current_index
 
     def set_current_index(self, index: int) -> None:
-        if index < 0 or index >= len(self.labels) or index == self._current_index:
+        if index == self._current_index or not 0 <= index < len(self.labels):
             return
-        self._current_index = index
-        self.animation.stop()
-        self.animation.setStartValue(self._knob_progress)
-        self.animation.setEndValue(float(index))
-        self.animation.start()
-        self._update_accessible_description()
+        self.force_current_index(index)
         self.currentChanged.emit(index)
 
     def force_current_index(self, index: int) -> None:
-        if index < 0 or index >= len(self.labels):
+        if not 0 <= index < len(self.labels):
             return
-        self.animation.stop()
         self._current_index = index
-        self._knob_progress = float(index)
+        button = self.group.button(index)
+        button.setChecked(True)
+        self.setFocusProxy(button)
         self._update_accessible_description()
-        self.update()
 
     def _update_accessible_description(self) -> None:
         if not self.labels:
@@ -1408,44 +1429,6 @@ class ToolSwitch(QWidget):
                 "to switch tools."
             )
         )
-
-    def knob_progress(self) -> float:
-        return self._knob_progress
-
-    def set_knob_progress(self, value: float) -> None:
-        self._knob_progress = value
-        self.update()
-
-    knobProgress = Property(float, knob_progress, set_knob_progress)
-
-    def segment_index_at(self, x: float) -> int:
-        if self.width() <= 0 or not self.labels:
-            return -1
-        content_width = max(1.0, self.width() - self.TRACK_INSET * 2)
-        segment_width = content_width / len(self.labels)
-        index = int((x - self.TRACK_INSET) / segment_width)
-        return max(0, min(len(self.labels) - 1, index))
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
-        if (
-            event.button() == Qt.MouseButton.LeftButton
-            and self.width() > 0
-            and self.labels
-        ):
-            self.set_current_index(self.segment_index_at(event.position().x()))
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802, ANN001
-        next_hover = self.segment_index_at(event.position().x())
-        if next_hover != self._hover_index:
-            self._hover_index = next_hover
-            self.update()
-        super().mouseMoveEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
-        self._hover_index = -1
-        self.update()
-        super().leaveEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802, ANN001
         if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Down):
@@ -1466,69 +1449,6 @@ class ToolSwitch(QWidget):
             return
         super().keyPressEvent(event)
 
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        if not self.labels:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect())
-        segment_width = rect.width() / len(self.labels)
-        selected_rect = QRectF(
-            rect.left() + self._knob_progress * segment_width + 6,
-            rect.top() + 4,
-            segment_width - 12,
-            rect.height() - 10,
-        )
-        painter.setPen(QColor("#34506b"))
-        painter.setBrush(QColor("#102032"))
-        painter.drawRoundedRect(selected_rect, 9, 9)
-
-        font = QFont(self.font())
-        font.setPixelSize(13)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        for index, label in enumerate(self.labels):
-            text_rect = QRectF(
-                rect.left() + index * segment_width,
-                rect.top(),
-                segment_width,
-                rect.height() - 4,
-            )
-            distance = abs(index - self._knob_progress)
-            if index == self._hover_index and distance >= 0.42:
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor("#122235"))
-                painter.drawRoundedRect(text_rect.adjusted(8, 5, -8, -5), 8, 8)
-            if distance < 0.42:
-                text_color = QColor("#ff720d")
-            elif index == self._hover_index:
-                text_color = QColor("#cbd5e1")
-            else:
-                text_color = QColor("#94a3b8")
-            painter.setPen(text_color)
-            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, label)
-
-        underline_width = min(84.0, segment_width - 32.0)
-        underline_x = (
-            rect.left()
-            + self._knob_progress * segment_width
-            + (segment_width - underline_width) / 2
-        )
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#ff720d"))
-        underline_height = 3.0
-        painter.drawRoundedRect(
-            QRectF(
-                underline_x,
-                rect.bottom() - underline_height,
-                underline_width,
-                underline_height,
-            ),
-            underline_height / 2,
-            underline_height / 2,
-        )
-
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -1537,8 +1457,10 @@ class MainWindow(QMainWindow):
             configure_ui_font(app)
         super().__init__()
         self.language = detect_language()
+        set_language(self.language)
         self.text = STRINGS[self.language]
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
+        set_appearance(settings.value("ui/appearance", "dark"))
         persistent_library_setting(
             settings,
             "video_manager/last_project",
@@ -1572,7 +1494,6 @@ class MainWindow(QMainWindow):
         self.tab_shortcuts: list[QShortcut] = []
         self.switcher: ToolSwitch | None = None
         self.switch_host: QWidget | None = None
-        self.page_animation: QPropertyAnimation | None = None
         self.current_tab_index = -1
         self.shutting_down = False
         app = QApplication.instance()
@@ -1593,7 +1514,7 @@ class MainWindow(QMainWindow):
         header_layout.setSpacing(10)
 
         title_stack_widget = QWidget(self.header_card)
-        title_stack_widget.setMinimumWidth(280)
+        title_stack_widget.setMinimumWidth(200)
         title_stack = QVBoxLayout(title_stack_widget)
         title_stack.setContentsMargins(0, 0, 0, 0)
         title_stack.setSpacing(3)
@@ -1603,35 +1524,20 @@ class MainWindow(QMainWindow):
         self.header_eyebrow.setObjectName("shellEyebrow")
         self.header_eyebrow.hide()
 
-        self.header_title = QLabel()
+        self.header_title = HeaderLabel()
         self.header_title.setObjectName("shellTitle")
         self.header_title.setFixedHeight(26)
         title_stack.addWidget(self.header_title)
 
-        self.header_subtitle = QLabel()
+        self.header_subtitle = HeaderLabel()
         self.header_subtitle.setObjectName("shellSubtitle")
         self.header_subtitle.setFixedHeight(16)
         title_stack.addWidget(self.header_subtitle)
         title_stack.addStretch(1)
 
-        self.header_icon = QLabel(self.header_card)
-        self.header_icon.setObjectName("shellAppIcon")
-        self.header_icon.setFixedSize(34, 34)
-        self.header_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        header_icon_path = resource_path("assets", "app_icon_v2.png")
-        if header_icon_path.exists():
-            self.header_icon.setPixmap(
-                QPixmap(str(header_icon_path)).scaled(
-                    32,
-                    32,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-
         self.switch_host = QWidget(self.header_card)
         self.switch_host.setFixedSize(
-            ToolSwitch.SEGMENT_WIDTH * 4 + int(ToolSwitch.TRACK_INSET * 2),
+            ToolSwitch.SEGMENT_WIDTH * 4,
             ToolSwitch.HEIGHT,
         )
         switch_host_layout = QHBoxLayout(self.switch_host)
@@ -1640,11 +1546,20 @@ class MainWindow(QMainWindow):
         switch_host_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         right_slot = QWidget(self.header_card)
-        right_slot.setFixedWidth(88)
+        right_slot.setFixedWidth(132)
         right_slot_layout = QHBoxLayout(right_slot)
         right_slot_layout.setContentsMargins(0, 0, 0, 0)
         right_slot_layout.setSpacing(6)
         right_slot_layout.addStretch(1)
+
+        self.theme_button = QPushButton()
+        self.theme_button.setObjectName("shellThemeButton")
+        self.theme_button.setIconSize(QSize(22, 22))
+        self.theme_button.setFocusPolicy(Qt.TabFocus)
+        self.theme_button.setFixedSize(40, 40)
+        self.theme_button.setCursor(Qt.PointingHandCursor)
+        self.theme_button.clicked.connect(self.toggle_appearance)
+        right_slot_layout.addWidget(self.theme_button)
 
         self.settings_button = QPushButton()
         self.settings_button.setObjectName("shellSettingsButton")
@@ -1655,9 +1570,6 @@ class MainWindow(QMainWindow):
             "AI、视频库和图片库设置"
             if self.language == "zh"
             else "AI, video, and image library settings"
-        )
-        self.settings_button.setIcon(
-            QIcon(str(resource_path("assets", "icons", "settings.svg")))
         )
         self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.setFixedSize(40, 40)
@@ -1673,9 +1585,6 @@ class MainWindow(QMainWindow):
         self.help_button.setObjectName("shellHelpButton")
         self.help_button.setAccessibleName(self.text["help_button"])
         self.help_button.setToolTip(self.text["help_button"])
-        self.help_button.setIcon(
-            QIcon(str(resource_path("assets", "icons", "help.svg")))
-        )
         self.help_button.setIconSize(QSize(24, 24))
         self.help_button.setFixedSize(40, 40)
         self.help_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1686,13 +1595,13 @@ class MainWindow(QMainWindow):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
 
-        header_layout.addWidget(self.header_icon, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addWidget(title_stack_widget, 1)
         header_layout.addWidget(self.switch_host, 0, Qt.AlignmentFlag.AlignRight)
         header_layout.addWidget(right_slot, 0)
         root.addWidget(self.header_card)
         root.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
+        central.setFocus(Qt.OtherFocusReason)
 
         self.add_tool_tab(self.text["watermark_tab"], self.create_watermark_window)
         self.add_tool_tab(self.text["video_tab"], self.create_video_window)
@@ -1703,6 +1612,7 @@ class MainWindow(QMainWindow):
         self.install_tool_switch()
         self.install_tab_shortcuts()
         self.apply_shell_style()
+        self.update_appearance_icons()
         install_control_help(self)
         self.on_tab_changed(self.tabs.currentIndex())
 
@@ -1731,9 +1641,9 @@ class MainWindow(QMainWindow):
             raise RuntimeError("tool window did not provide a central widget")
         widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.prepare_embedded_widget(widget)
-        stylesheet = window.styleSheet()
+        stylesheet = source_sheet(window)
         if stylesheet:
-            widget.setStyleSheet(stylesheet)
+            apply_sheet(widget, stylesheet)
         for control_type in (
             QAbstractButton,
             QAbstractSpinBox,
@@ -1814,9 +1724,10 @@ class MainWindow(QMainWindow):
                 )
             )
             self.tab_shortcuts.append(shortcut)
-            self.tabs.setTabToolTip(
-                index, f"{self.tabs.tabText(index)}  Ctrl+{index + 1}"
-            )
+            keys = shortcut.key().toString(QKeySequence.NativeText)
+            hint = f"{self.tabs.tabText(index)}  {keys}"
+            self.tabs.setTabToolTip(index, hint)
+            self.switcher.group.button(index).setToolTip(hint)
 
     def on_tab_changed(self, index: int) -> None:
         title = self.tabs.tabText(index) if index >= 0 else ""
@@ -1844,7 +1755,6 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{title} - {app_name}" if title else app_name)
         self.update_shell_header(index)
         self.update_switch_buttons(index)
-        self.animate_current_tab(index)
 
     def update_shell_header(self, index: int) -> None:
         key = (
@@ -1855,6 +1765,8 @@ class MainWindow(QMainWindow):
         self.header_eyebrow.setText(self.text[f"{key}_eyebrow"])
         self.header_title.setText(self.text[f"{key}_title"])
         self.header_subtitle.setText(self.text[f"{key}_subtitle"])
+        for label in (self.header_title, self.header_subtitle):
+            label.setToolTip(label.text())
 
     def update_switch_buttons(self, index: int) -> None:
         if self.switcher is None:
@@ -1862,30 +1774,11 @@ class MainWindow(QMainWindow):
         if self.switcher.current_index() != index:
             self.switcher.force_current_index(index)
 
-    def animate_current_tab(self, index: int) -> None:
-        if index < 0:
-            return
-        widget = self.tabs.widget(index)
-        if widget is None:
-            return
-        if self.page_animation is not None:
-            self.page_animation.stop()
-        effect = QGraphicsOpacityEffect(widget)
-        widget.setGraphicsEffect(effect)
-        animation = QPropertyAnimation(effect, b"opacity", self)
-        animation.setDuration(220)
-        animation.setStartValue(0.25)
-        animation.setEndValue(1.0)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.finished.connect(lambda target=widget: target.setGraphicsEffect(None))
-        self.page_animation = animation
-        animation.start()
-
     def _publish_ai_settings(self, values: dict[str, object] | None = None) -> None:
         app = QApplication.instance()
         if app is None:
             return
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         current = values or {
             "base_url": settings.value("ai/base_url", "https://api.openai.com/v1", str),
             "model": settings.value("ai/model", "", str),
@@ -1949,7 +1842,12 @@ class MainWindow(QMainWindow):
     def tool_is_busy(window: QMainWindow) -> bool:
         if bool(getattr(window, "is_running", False)):
             return True
-        for attr_name in ("worker_thread", "preview_thread", "ai_thread"):
+        for attr_name in (
+            "worker_thread",
+            "preview_thread",
+            "audit_thread",
+            "ai_thread",
+        ):
             thread = getattr(window, attr_name, None)
             if (
                 thread is not None
@@ -1963,9 +1861,6 @@ class MainWindow(QMainWindow):
         if self.shutting_down:
             return
         self.shutting_down = True
-        if self.page_animation is not None:
-            self.page_animation.stop()
-            self.page_animation = None
         for tool in self.embedded_tools:
             if tool.window is not None:
                 self.shutdown_tool_window(tool.window)
@@ -2008,8 +1903,34 @@ class MainWindow(QMainWindow):
             while not thread.wait(250):
                 terminate_active_processes(grace_seconds=0.1)
 
+    def update_appearance_icons(self) -> None:
+        light = is_light()
+        label = (
+            ("切换到深色" if light else "切换到浅色")
+            if self.language == "zh"
+            else ("Switch to dark mode" if light else "Switch to light mode")
+        )
+        self.theme_button.setAccessibleName(label)
+        self.theme_button.setToolTip(label)
+        self.theme_button.setIcon(navigation_icon("moon" if light else "sun"))
+        self.help_button.setIcon(navigation_icon("help"))
+        self.settings_button.setIcon(navigation_icon("settings"))
+        for index, name in enumerate(("watermark", "compress", "videos", "images")):
+            self.switcher.group.button(index).setIcon(navigation_icon(name))
+
+    def toggle_appearance(self) -> None:
+        mode = "dark" if is_light() else "light"
+        self.setUpdatesEnabled(False)
+        try:
+            set_appearance(mode)
+            self.update_appearance_icons()
+            toolkit_settings().setValue("ui/appearance", mode)
+        finally:
+            self.setUpdatesEnabled(True)
+
     def apply_shell_style(self) -> None:
-        self.setStyleSheet(
+        apply_sheet(
+            self,
             """
             QMainWindow#toolboxWindow {
                 background: #07101a;
@@ -2037,31 +1958,30 @@ class MainWindow(QMainWindow):
                 color: #8fa4ba;
                 font-size: 12px;
             }
-            QFrame#toolSwitcher {
-                background: #080f19;
-                border: 1px solid #314256;
-                border-radius: 23px;
-            }
             QPushButton#toolSwitchButton {
                 background: transparent;
-                color: #94a3b8;
-                border: 0;
-                border-radius: 17px;
-                min-height: 42px;
-                padding: 7px 30px;
-                font-size: 11px;
-                font-weight: 700;
+                color: #b1c1d2;
+                border: 1px solid transparent;
+                border-radius: 8px;
+                padding: 0;
+                font-size: 12px;
+                font-weight: 600;
             }
             QPushButton#toolSwitchButton:hover {
-                background: #172234;
-                color: #dbe4f0;
+                background: #162536;
+                color: #f8fafc;
             }
-            QPushButton#toolSwitchButton[selected="true"] {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fb923c, stop:0.55 #f97316, stop:1 #ea580c);
-                color: #ffffff;
-                border: 1px solid #fed7aa;
+            QPushButton#toolSwitchButton:checked {
+                color: #ffab63;
+                background: #30251f;
+                border-color: transparent;
             }
-            QPushButton#shellHelpButton, QPushButton#shellSettingsButton {
+            QPushButton#toolSwitchButton:pressed { background: #233446; }
+            QPushButton#toolSwitchButton:focus, QPushButton#shellHelpButton:focus,
+            QPushButton#shellThemeButton:focus, QPushButton#shellSettingsButton:focus {
+                border: 2px solid #75baff;
+            }
+            QPushButton#shellHelpButton, QPushButton#shellThemeButton, QPushButton#shellSettingsButton {
                 color: #cbd5e1;
                 background: transparent;
                 border: 0;
@@ -2072,7 +1992,7 @@ class MainWindow(QMainWindow):
                 min-height: 40px;
                 max-height: 40px;
             }
-            QPushButton#shellHelpButton:hover, QPushButton#shellSettingsButton:hover {
+            QPushButton#shellHelpButton:hover, QPushButton#shellThemeButton:hover, QPushButton#shellSettingsButton:hover {
                 background: #122235;
                 color: #f8fafc;
             }
@@ -2101,7 +2021,7 @@ class MainWindow(QMainWindow):
                 border-radius: 8px;
                 padding: 16px;
             }
-            """
+            """,
         )
 
     @staticmethod

@@ -678,6 +678,11 @@ def main() -> int:
     pyinstaller_args = [
         "--noconfirm",
         "--windowed" if args.gui else "--console",
+        # Neither application needs ImageMath (GHSA-rr9w-vmjp-9cg9).
+        "--exclude-module",
+        "PIL.ImageMath",
+        "--exclude-module",
+        "PIL._imagingmath",
         "--name",
         args.name,
         "--distpath",

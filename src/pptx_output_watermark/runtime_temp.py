@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -29,6 +30,20 @@ def _runtime_root() -> Path:
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        # os.kill on Windows is not a portable liveness probe. Query only;
+        # if access is denied or status is ambiguous, keep the directory.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER
+        kernel.CloseHandle(handle)
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -36,7 +51,7 @@ def _pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     except OSError:
-        return False
+        return True
     return True
 
 
@@ -72,24 +87,35 @@ def cleanup_stale_runtime_entries(
     for pattern in patterns:
         for path in temp_root.glob(pattern):
             try:
-                stat = path.stat()
-            except OSError:
-                continue
-            if stat.st_mtime >= cutoff:
-                continue
-            if path.is_dir():
+                if (
+                    path.is_symlink()
+                    or not path.is_dir()
+                    or path.stat().st_mtime >= cutoff
+                ):
+                    continue
+                if (
+                    os.name == "nt"
+                    and path.lstat().st_file_attributes
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    continue
                 owner_file = path / OWNER_FILE_NAME
-                if owner_file.exists():
-                    try:
-                        payload = json.loads(owner_file.read_text(encoding="utf-8"))
-                    except Exception:
-                        payload = {}
-                    pid = int(payload.get("pid") or 0)
-                    if pid and _pid_alive(pid):
-                        continue
+                if (
+                    owner_file.is_symlink()
+                    or not owner_file.is_file()
+                    or owner_file.stat().st_size > 4096
+                ):
+                    continue
+                payload = json.loads(owner_file.read_text(encoding="utf-8"))
+                if (
+                    not isinstance(payload, dict)
+                    or not isinstance(payload.get("purpose"), str)
+                    or not payload["purpose"].strip()
+                ):
+                    continue
+                pid = payload.get("pid")
+                if type(pid) is not int or not 0 < pid <= 0x7FFFFFFF or _pid_alive(pid):
+                    continue
                 shutil.rmtree(path, ignore_errors=True)
-            else:
-                try:
-                    path.unlink()
-                except OSError:
-                    pass
+            except (OSError, ValueError, RecursionError):
+                continue
