@@ -344,7 +344,6 @@ STRINGS = {
         "dependency_open_settings": "打开权限设置",
         "dependency_permission_keynote": "Keynote 已安装，但当前没有自动化权限。请先在系统设置里允许 Doc Media Toolkit 或 Terminal 控制 Keynote。",
         "dependency_permission_pages": "Pages 已安装，但当前没有自动化权限。请先在系统设置里允许 Doc Media Toolkit 或 Terminal 控制 Pages。",
-        "fallback_warning": "警告：PDF/图片导出引擎不可用，已降级生成带水印的可编辑 PPTX。",
         "font_check_title": "字体检查",
         "font_check_waiting": "选择文件后检查原稿字体。",
         "font_check_non_pptx": "源字体补齐仅支持 PPTX；DOCX / PDF 按导出引擎原样处理。",
@@ -376,7 +375,7 @@ STRINGS = {
             "7. 默认不保留过程产物，输出文件直接放在源文件旁边。"
         ),
         "choose_title": "选择文件",
-        "choose_filter": "Supported Files (*.pptx *.docx *.pdf *.png *.jpg *.jpeg *.jpe *.webp *.mp4 *.m4v *.mov *.wmv *.asf *.avi *.mpg *.mpeg *.mpe *.webm *.mkv *.ts *.m2ts *.3gp *.3g2)",
+        "choose_filter": "支持的文件",
         "missing_file_title": "缺少文件",
         "missing_file_body": "先选择一个或多个文档、图片或视频文件。",
         "no_pending_title": "没有待处理文件",
@@ -515,7 +514,6 @@ STRINGS = {
         "dependency_open_settings": "Open Automation Settings",
         "dependency_permission_keynote": "Keynote is installed, but Automation permission is missing. Allow Doc Media Toolkit or Terminal to control Keynote in System Settings first.",
         "dependency_permission_pages": "Pages is installed, but Automation permission is missing. Allow Doc Media Toolkit or Terminal to control Pages in System Settings first.",
-        "fallback_warning": "Warning: PDF/image export engine is unavailable. Falling back to watermarked editable PPTX.",
         "font_check_title": "Font check",
         "font_check_waiting": "Choose a file to inspect source fonts.",
         "font_check_non_pptx": "Source font fallback only applies to PPTX. DOCX / PDF use the export engine as-is.",
@@ -547,7 +545,7 @@ STRINGS = {
             "7. Intermediate artifacts are cleaned by default and outputs are saved beside the source file."
         ),
         "choose_title": "Choose Files",
-        "choose_filter": "Supported Files (*.pptx *.docx *.pdf *.png *.jpg *.jpeg *.jpe *.webp *.mp4 *.m4v *.mov *.wmv *.asf *.avi *.mpg *.mpeg *.mpe *.webm *.mkv *.ts *.m2ts *.3gp *.3g2)",
+        "choose_filter": "Supported Files",
         "missing_file_title": "Missing file",
         "missing_file_body": "Choose one or more document, image, or video files first.",
         "no_pending_title": "Nothing to export",
@@ -1178,33 +1176,8 @@ class ExportWorker(QObject):
             )
             try:
                 options = self.settings.export_options(input_path)
-                try:
-                    output_path = export_document(options, logger=self._stage_logger)
-                except RuntimeError as inner_exc:
-                    if self.cancel_requested:
-                        stopped = True
-                        break
-                    err_str = str(inner_exc).lower()
-                    is_pdf_fail = (
-                        "libreoffice" in err_str
-                        or "powerpoint" in err_str
-                        or "missing required runtime" in err_str
-                    )
-                    if options.output_format != "pptx" and is_pdf_fail:
-                        self.log.emit(
-                            self.text.get(
-                                "fallback_warning",
-                                "Warning: PDF/Image engine failed. Falling back to watermarked PPTX...",
-                            )
-                        )
-                        fallback_options = self.settings.export_options(input_path)
-                        fallback_options.output_format = "pptx"
-                        fallback_options.output_mode = "editable"
-                        output_path = export_document(
-                            fallback_options, logger=self._stage_logger
-                        )
-                    else:
-                        raise inner_exc
+                # Never substitute editable slides for a requested PDF.
+                output_path = export_document(options, logger=self._stage_logger)
 
                 size_bytes = output_path.stat().st_size if output_path.exists() else 0
                 results.append((input_path, output_path, size_bytes))
@@ -3316,7 +3289,10 @@ class MainWindow(QMainWindow):
             self,
             self.text["choose_title"],
             "",
-            self.text["choose_filter"],
+            self.text["choose_filter"]
+            + " ("
+            + " ".join(f"*{suffix}" for suffix in SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
+            + ")",
         )
         if selected:
             self.set_files([Path(path) for path in selected])
@@ -4166,7 +4142,7 @@ class MainWindow(QMainWindow):
             self.clear_preview(self.text["preview_waiting"])
             return
         if (
-            selected.stat().st_size > AUTO_PREVIEW_MAX_BYTES
+            source_key[2] > AUTO_PREVIEW_MAX_BYTES
             and source_key not in self.preview_source_cache
         ):
             self.clear_preview(self.text["preview_manual"])

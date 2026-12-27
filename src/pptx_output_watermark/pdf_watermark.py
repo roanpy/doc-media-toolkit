@@ -183,8 +183,8 @@ def apply_watermark_to_pdf(
                 _build_watermark_pdf_bytes(width=width, height=height, options=options)
             )
         )
-        page.merge_page(overlay_reader.pages[0])
-        writer.add_page(page)
+        output_page = writer.add_page(page)
+        output_page.merge_page(overlay_reader.pages[0])
     with open(output_pdf, "wb") as handle:
         writer.write(handle)
     return output_pdf

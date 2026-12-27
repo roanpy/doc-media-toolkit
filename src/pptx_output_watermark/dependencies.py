@@ -4,7 +4,7 @@ import os
 import sys
 from dataclasses import dataclass
 
-from pptx_video_compactor import VIDEO_EXTENSIONS
+from pptx_video_compactor import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
 from .ffmpeg_runtime import resolve_binary
 from .keynote_runner import (
@@ -49,13 +49,7 @@ def _needs_pdf_engine(options: ExportOptions) -> bool:
         return False
     if input_suffix == ".pdf":
         return False
-    if input_suffix in VIDEO_EXTENSIONS or input_suffix in {
-        ".jpg",
-        ".jpeg",
-        ".jpe",
-        ".png",
-        ".webp",
-    }:
+    if input_suffix in VIDEO_EXTENSIONS or input_suffix in IMAGE_EXTENSIONS:
         return False
     return not (options.output_format == "pptx" and options.output_mode == "editable")
 

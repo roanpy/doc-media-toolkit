@@ -17,6 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Desktop workflows
 
+- Fix editable watermark exports for decks without video and use scoped
+  pypdf 7.4.2+ settings for PDF processing.
+
+- Write BMP, GIF and TIFF with the correct encoders, retain WebP transparency,
+  and reject multi-frame watermark inputs instead of dropping frames.
+
+- Stage watermark exports beside the destination, number duplicate automatic
+  names, reject source aliases and keep the requested format on conversion errors.
+
 - Seed only empty workspaces with existing files on tab switches. Keep
   separate queues intact and reject drops while a job owns the queue.
 
