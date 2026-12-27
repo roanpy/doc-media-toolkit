@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Exclude unused Pillow ImageMath modules from GUI and CLI bundles and
+  reject direct imports in lint. This mitigates
+  [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+  without disabling TIFF support. The locked Pillow 13.0.0 distribution
+  still contains the affected extension. Update the lock and retest when
+  a fixed release is available.
+
 ### Desktop workflows
 
 - Unify the graphite and light workspaces. Center a single watermark sample

@@ -20,6 +20,32 @@ from scripts.build_standalone import (
 
 
 class StandaloneBuildTests(unittest.TestCase):
+    def test_gui_and_cli_exclude_unused_pillow_math(self) -> None:
+        from scripts import build_standalone as build
+
+        for mode in ("--gui", "--cli"):
+            installer = Mock()
+            package = Mock(__main__=installer)
+            with (
+                self.subTest(mode=mode),
+                patch.object(sys, "argv", ["build_standalone.py", mode]),
+                patch.object(build, "require_release_python"),
+                patch.object(build, "add_bundle_license_files"),
+                patch.object(build, "remove_conflicting_dist_output"),
+                patch.object(build, "finalize_macos_bundle_metadata"),
+                patch.dict(
+                    sys.modules,
+                    {"PyInstaller": package, "PyInstaller.__main__": installer},
+                ),
+            ):
+                build.main()
+                args = installer.run.call_args.args[0]
+                excluded = {
+                    b for a, b in zip(args, args[1:]) if a == "--exclude-module"
+                }
+                self.assertTrue({"PIL.ImageMath", "PIL._imagingmath"} <= excluded)
+                self.assertNotIn("PIL", excluded)
+
     def test_ffmpeg_license_lookup_accepts_component_prefixed_names(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
