@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -71,6 +72,7 @@ from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     paint_empty_queue,
@@ -558,8 +560,9 @@ class FileListWidget(QListWidget):
     filesDropped = Signal(list)
     deletePressed = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, *, can_drop: Callable[[], bool]) -> None:
         super().__init__()
+        self.can_drop = can_drop
         self._empty_message = ""
         self._empty_hint = ""
         self.setAcceptDrops(True)
@@ -572,35 +575,21 @@ class FileListWidget(QListWidget):
         self.viewport().update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if any(
-                url.isLocalFile()
-                and url.toLocalFile()
-                .lower()
-                .endswith(SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
-                for url in urls
-            ):
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        if not self.can_drop():
+            event.ignore()
+            return
+        accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        paths: list[Path] = []
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in SUPPORTED_COMPACTOR_INPUT_EXTENSIONS:
-                paths.append(path)
+        if not self.can_drop():
+            event.ignore()
+            return
+        paths = accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
         if paths:
             self.filesDropped.emit(paths)
-            event.acceptProposedAction()
-            return
-        event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
@@ -1276,7 +1265,9 @@ class MainWindow(QMainWindow):
         queue_buttons.addWidget(self.pick_button, 1)
         queue_buttons.addWidget(self.remove_button, 1)
         queue_layout.addWidget(queue_buttons_widget)
-        self.file_list = FileListWidget()
+        self.file_list = FileListWidget(
+            can_drop=lambda: not self.is_running and self.audit_thread is None
+        )
         self.file_list.setObjectName("fileList")
         self.file_list.set_empty_state(
             self.text["empty_queue"], self.text["empty_queue_hint"]

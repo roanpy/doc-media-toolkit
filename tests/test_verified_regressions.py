@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QKeySequence, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -1235,6 +1235,10 @@ class DesktopLifecycleTest(unittest.TestCase):
             window.resize(width, 720)
             QApplication.processEvents()
             self.assertEqual(images.health_filter_combo.isVisible(), compact)
+            if compact:
+                self.assertEqual(
+                    images.library_filter_input.placeholderText(), "Name, format…"
+                )
             self.assertTrue(
                 all(
                     button.isVisible() != compact
@@ -1272,6 +1276,145 @@ class DesktopLifecycleTest(unittest.TestCase):
                 window.embedded_tools[3].window.pending_paths, [source.resolve()]
             )
         window.close()
+
+    def test_tab_handoff_only_seeds_empty_queues_with_existing_files(self) -> None:
+        window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        tools = [tool.window for tool in window.embedded_tools]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            sources = [root / f"queue-{i}.pptx" for i in range(4)]
+            for tool, source in zip(tools, sources):
+                source.touch()
+                tool.set_files([source])
+            for index in (1, 2, 3, 0):
+                window.tabs.setCurrentIndex(index)
+                self.assertEqual(tools[index].input_paths, [sources[index]])
+            tools[2].set_files([])
+            window.tabs.setCurrentIndex(2)
+            self.assertEqual(tools[2].input_paths, [sources[0]])
+            sources[0].unlink()
+            self.assertEqual(
+                window.selected_files_for_tool(window.embedded_tools[2]), []
+            )
+
+    def test_embedded_file_drops_are_copy_only(self) -> None:
+        window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        window.show()
+        watermark, compression, video, images = [
+            t.window for t in window.embedded_tools
+        ]
+        copy = Qt.DropAction.CopyAction
+        move = Qt.DropAction.MoveAction
+
+        def drop(target, urls, actions):
+            data = QMimeData()
+            data.setUrls(urls)
+            for cls, pos in (
+                (QDragEnterEvent, QPoint(4, 4)),
+                (QDropEvent, QPointF(4, 4)),
+            ):
+                event = cls(pos, actions, data, Qt.LeftButton, Qt.ShiftModifier)
+                QApplication.sendEvent(target, event)
+                if not event.isAccepted():
+                    return False
+                self.assertEqual(event.dropAction(), copy)
+            return True
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "sample.PPTX"
+            source.write_bytes(b"sample")
+            url = QUrl.fromLocalFile(str(source))
+            invalid = [
+                QUrl("https://example.invalid/demo.pptx"),
+                QUrl.fromLocalFile(str(source.parent / "missing.pptx")),
+            ]
+            window.tabs.setCurrentIndex(3)
+            QApplication.processEvents()
+            target = images.workflow_files
+            self.assertFalse(drop(target, [url], move))
+            with patch.object(images, "worker_thread", object()):
+                self.assertFalse(drop(target, [url], copy))
+            self.assertFalse(drop(target, invalid, copy))
+            self.assertEqual(images.pending_paths, [])
+            self.assertTrue(drop(target, [*invalid, url, url], copy | move))
+            self.assertEqual(images.pending_paths, [source.resolve()])
+            self.assertIsNone(images.project)
+            for i, target in enumerate(
+                (
+                    watermark.file_list.viewport(),
+                    compression.file_list.viewport(),
+                    video.input_summary,
+                )
+            ):
+                window.tabs.setCurrentIndex(i)
+                QApplication.processEvents()
+                extra = source.with_name(f"new-{i}.pptx")
+                extra.write_bytes(b"sample")
+                new_url = QUrl.fromLocalFile(str(extra))
+                queue = window.embedded_tools[i].window
+                with patch.object(queue, "is_running", True):
+                    self.assertFalse(drop(target, [new_url], copy))
+                    self.assertNotIn(extra.resolve(), queue.input_paths)
+                self.assertFalse(drop(target, [new_url], move))
+                self.assertNotIn(extra.resolve(), queue.input_paths)
+                self.assertTrue(drop(target, [new_url], copy | move))
+                self.assertIn(extra.resolve(), queue.input_paths)
+            self.assertEqual(source.read_bytes(), b"sample")
+
+    def test_keyboard_actions_follow_the_visible_workspace(self) -> None:
+        window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        window.show()
+        window.activateWindow()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        opened = []
+        tools = [tool.window for tool in window.embedded_tools]
+        buttons = [t.pick_button for t in tools[:2]] + [
+            t.open_project_button for t in tools[2:]
+        ]
+        for i, button in enumerate(buttons):
+            button.clicked.disconnect()
+            button.clicked.connect(lambda checked=False, index=i: opened.append(index))
+        open_key = QKeySequence(QKeySequence.StandardKey.Open)
+        for i, button in enumerate(buttons):
+            window.tabs.setCurrentIndex(i)
+            QApplication.processEvents()
+            self.assertIn(open_key.toString(QKeySequence.NativeText), button.toolTip())
+            QTest.keySequence(window, open_key)
+            self.assertEqual(opened, list(range(i + 1)))
+            button.setEnabled(False)
+            QTest.keySequence(window, open_key)
+            self.assertEqual(opened, list(range(i + 1)))
+            button.setEnabled(True)
+            if i >= 2:
+                field = tools[i].library_filter_input
+                project_type = VideoProject if i == 2 else ImageProject
+                project = project_type.create(Path(temp.name) / str(i))
+                tools[i].open_project(project.root, report_errors=False)
+                QApplication.processEvents()
+                self.assertTrue(field.isVisible())
+                self.assertTrue(field.isEnabled())
+                field.setText("demo")
+                QTest.keySequence(window, QKeySequence(QKeySequence.StandardKey.Find))
+                self.assertTrue(field.hasFocus())
+                self.assertEqual(field.selectedText(), "demo")
+                self.assertTrue(field.accessibleName())
+
+        dialog = HelpDialog("en", 3, window)
+        self.addCleanup(dialog.close)
+        dialog.setModal(True)
+        dialog.show()
+        dialog.activateWindow()
+        QApplication.processEvents()
+        dialog.search_input.setText("video")
+        dialog.topic_tree.setFocus()
+        QTest.keySequence(dialog, QKeySequence(QKeySequence.StandardKey.Find))
+        self.assertEqual(dialog.search_input.selectedText(), "video")
+        QTest.keySequence(dialog, open_key)
+        self.assertEqual(opened, list(range(4)))
 
     def test_workspace_buttons_and_compact_controls_survive_resizing(self) -> None:
         with patch.dict(os.environ, {"PPTX_TOOLS_LANG": "en"}):

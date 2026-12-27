@@ -458,8 +458,9 @@ HELP_EXTRA_SECTIONS = {
     "zh": {
         "快速开始": """
             <h2>快速开始</h2>
-            <p>先按目标选择工具，再添加文件。切换工具时会保留当前文件、设置和本次日志。</p>
-            <p>点击右上角的太阳或月亮切换浅色和深色。下次启动会沿用此设置，不影响预览底色和导出文件。</p>
+            <p>切换工具时，空列表会带入上一页仍存在且格式受支持的文件。已有文件的列表保持不变。各工具保留自己的设置和本次日志。</p>
+            <p>点击右上角的太阳或月亮切换浅色和深色。下次启动会沿用此设置，仅自动示例底色随主题变化，手选底色和导出文件不变。</p>
+            <p>快捷键：⌘/Ctrl + 1–4 切换工具，⌘/Ctrl + O 添加文件或打开素材库，⌘/Ctrl + F 在素材库或帮助中查找。Mac 用 ⌘，Windows 用 Ctrl。</p>
             <h3>我应该用哪个工具？</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>水印导出</b></td><td>给 DOCX、PDF、PPTX、图片或视频添加水印并导出。</td></tr>
@@ -542,8 +543,9 @@ HELP_EXTRA_SECTIONS = {
     "en": {
         "Quick Start": """
             <h2>Quick Start</h2>
-            <p>Choose a tool by outcome, then add files. Switching tools keeps the current files, settings, and session log.</p>
-            <p>Use the sun or moon at the top right to switch between light and dark. The app remembers this choice without changing preview backgrounds or exported files.</p>
+            <p>When switching tools, an empty list picks up existing, supported files from the previous tool. Populated lists stay unchanged. Each tool keeps its settings and session log.</p>
+            <p>Use the sun or moon at the top right to switch between light and dark. The app remembers this choice and adapts only the Auto sample background. Explicit backgrounds and exports stay unchanged.</p>
+            <p>Use Command on Mac or Ctrl on Windows with 1–4 to switch tools, O to add files or open a library, and F to search the current library or Help.</p>
             <h3>Choose a tool</h3>
             <table cellspacing="0" cellpadding="6">
               <tr><td><b>Watermark</b></td><td>Add watermarks to documents and media, then export.</td></tr>
@@ -697,6 +699,31 @@ class EmbeddedTool:
     error: Exception | None = None
 
 
+def _bind_workspace_key(
+    control: QPushButton | QLineEdit,
+    key: QKeySequence.StandardKey,
+    action: Callable[[], None],
+) -> None:
+    sequence = QKeySequence(key)
+    if sequence.isEmpty():
+        return
+    shortcut = QShortcut(sequence, control)
+    shortcut.activated.connect(action)
+    hint = control.toolTip()
+    if not hint:
+        hint = (
+            control.text()
+            if isinstance(control, QPushButton)
+            else control.placeholderText()
+        )
+    control.setToolTip(f"{hint}  {sequence.toString(QKeySequence.NativeText)}")
+
+
+def _focus_search(field: QLineEdit) -> None:
+    field.setFocus(Qt.ShortcutFocusReason)
+    field.selectAll()
+
+
 class HelpDialog(QDialog):
     def __init__(
         self, language: str, current_index: int, parent: QWidget | None = None
@@ -746,6 +773,11 @@ class HelpDialog(QDialog):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setAccessibleName(
             "搜索帮助" if language == "zh" else "Search help"
+        )
+        _bind_workspace_key(
+            self.search_input,
+            QKeySequence.StandardKey.Find,
+            lambda: _focus_search(self.search_input),
         )
         self.search_input.textChanged.connect(self._filter_topics)
         navigation_layout.addWidget(self.search_input)
@@ -1729,6 +1761,27 @@ class MainWindow(QMainWindow):
             self.tabs.setTabToolTip(index, hint)
             self.switcher.group.button(index).setToolTip(hint)
 
+        # Parent each shortcut to the control, not the shell. Qt then ignores
+        # hidden pages, disabled actions and the window behind a modal dialog.
+        _bind_workspace_key(
+            self.help_button,
+            QKeySequence.StandardKey.HelpContents,
+            self.help_button.click,
+        )
+        for tool in self.embedded_tools:
+            entry = getattr(tool.window, "pick_button", None)
+            if entry is None:
+                entry = getattr(tool.window, "open_project_button", None)
+            if entry is not None:
+                _bind_workspace_key(entry, QKeySequence.StandardKey.Open, entry.click)
+            search = getattr(tool.window, "library_filter_input", None)
+            if search is not None:
+                _bind_workspace_key(
+                    search,
+                    QKeySequence.StandardKey.Find,
+                    lambda field=search: _focus_search(field),
+                )
+
     def on_tab_changed(self, index: int) -> None:
         title = self.tabs.tabText(index) if index >= 0 else ""
         previous_index = self.current_tab_index
@@ -1737,6 +1790,8 @@ class MainWindow(QMainWindow):
             previous_index >= 0
             and previous_index != index
             and previous_index < len(self.embedded_tools)
+            and 0 <= index < len(self.embedded_tools)
+            and not getattr(self.embedded_tools[index].window, "input_paths", [])
         ):
             selected_files = self.selected_files_for_tool(
                 self.embedded_tools[previous_index]
@@ -1817,7 +1872,9 @@ class MainWindow(QMainWindow):
         for path in paths:
             try:
                 resolved = Path(path).expanduser().resolve()
-            except TypeError:
+                if not resolved.is_file():
+                    continue
+            except (TypeError, ValueError, OSError, RuntimeError):
                 continue
             result.append(resolved)
         return result
@@ -1834,7 +1891,11 @@ class MainWindow(QMainWindow):
         if not paths or index < 0 or index >= len(self.embedded_tools):
             return
         tool = self.embedded_tools[index]
-        if tool.window is None or self.tool_is_busy(tool.window):
+        if (
+            tool.window is None
+            or getattr(tool.window, "input_paths", [])
+            or self.tool_is_busy(tool.window)
+        ):
             return
         self.restore_selected_files(tool.window, paths)
 

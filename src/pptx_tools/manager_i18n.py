@@ -606,6 +606,7 @@ TRANSLATIONS.update(
         "移除图片": "Remove Image",
         "移除选中": "Remove Selected",
         "筛选名称、分类、格式或来源": "Filter by name, category, format or source",
+        "名称、格式等": "Name, format…",
         "筛选名称、路径或哈希": "Filter by name, path or hash",
         "管理独立图片及 PPTX / DOCX / 数字版 PDF 内实际引用的图片，不做图片回填": "Manages standalone images and images actually referenced in PPTX / DOCX / digital PDF; no image backfill",
         "管理高清源、版本与 PPTX 形状关联，为压缩文档安全回填可播放视频": "Manage HD sources, versions and PPTX shape links to safely backfill playable videos into compressed decks",

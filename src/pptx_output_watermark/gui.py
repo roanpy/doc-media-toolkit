@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import shutil
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -65,6 +66,7 @@ from PySide6.QtWidgets import (
 from pptx_tools.app_logging import configure_app_logging
 from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.language import detect_language as detect_system_language
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     paint_empty_queue,
@@ -710,8 +712,9 @@ class FileListWidget(QListWidget):
     filesDropped = Signal(list)
     deletePressed = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, *, can_drop: Callable[[], bool]) -> None:
         super().__init__()
+        self.can_drop = can_drop
         self._empty_message = ""
         self._empty_hint = ""
         self.setAcceptDrops(True)
@@ -724,35 +727,21 @@ class FileListWidget(QListWidget):
         self.viewport().update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if any(
-                url.isLocalFile()
-                and url.toLocalFile()
-                .lower()
-                .endswith(SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
-                for url in urls
-            ):
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        if not self.can_drop():
+            event.ignore()
+            return
+        accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        paths: list[Path] = []
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in SUPPORTED_WATERMARK_INPUT_EXTENSIONS:
-                paths.append(path)
+        if not self.can_drop():
+            event.ignore()
+            return
+        paths = accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
         if paths:
             self.filesDropped.emit(paths)
-            event.acceptProposedAction()
-            return
-        event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
@@ -776,29 +765,15 @@ class WatermarkImageDropButton(QPushButton):
         self.setAcceptDrops(True)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            for url in event.mimeData().urls():
-                if not url.isLocalFile():
-                    continue
-                path = Path(url.toLocalFile())
-                if path.suffix.lower() in WATERMARK_IMAGE_INPUT_EXTENSIONS:
-                    event.acceptProposedAction()
-                    return
-        event.ignore()
+        accept_file_drop(event, WATERMARK_IMAGE_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in WATERMARK_IMAGE_INPUT_EXTENSIONS:
-                self.fileDropped.emit(path)
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        paths = accept_file_drop(event, WATERMARK_IMAGE_INPUT_EXTENSIONS)
+        if paths:
+            self.fileDropped.emit(paths[0])
 
 
 class ElidedLabel(QLabel):
@@ -1600,7 +1575,7 @@ class MainWindow(QMainWindow):
         queue_buttons.addWidget(self.remove_button, 1)
         left_layout.addLayout(queue_buttons)
 
-        self.file_list = FileListWidget()
+        self.file_list = FileListWidget(can_drop=lambda: not self.is_running)
         self.file_list.setObjectName("fileList")
         self.file_list.set_empty_state(
             self.text["empty_queue"], self.text["empty_queue_hint"]

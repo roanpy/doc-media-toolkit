@@ -69,6 +69,7 @@ from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     configure_ui_font,
@@ -2154,6 +2155,7 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.library_search_label)
         self.library_filter_input = QLineEdit()
         self.library_filter_input.setPlaceholderText(tr("筛选名称、路径或哈希"))
+        self.library_filter_input.setAccessibleName(tr("筛选名称、路径或哈希"))
         self.library_filter_input.setClearButtonEnabled(True)
         self.library_filter_input.setToolTip(
             tr("即时筛选视频族及版本；可输入名称、目录、分辨率或哈希片段。")
@@ -3101,11 +3103,11 @@ class MainWindow(QMainWindow):
         self._update_action_states()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        suffixes = {".pptx", *VIDEO_SUFFIXES}
-        if self._dropped_paths(event, suffixes):
-            event.acceptProposedAction()
+        if self.is_running:
+            event.ignore()
             return
-        event.ignore()
+        suffixes = {".pptx", *VIDEO_SUFFIXES}
+        accept_file_drop(event, suffixes)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
@@ -3125,42 +3127,23 @@ class MainWindow(QMainWindow):
             getattr(self, "input_summary", None),
             getattr(self, "workflow_files", None),
         }:
-            if event.type() == QEvent.Type.DragEnter:
-                if self._dropped_paths(event, {".pptx"}):
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
-                return event.isAccepted()
-            if event.type() == QEvent.Type.DragMove:
-                if self._dropped_paths(event, {".pptx"}):
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
-                return event.isAccepted()
-            if event.type() == QEvent.Type.Drop:
-                paths = self._dropped_paths(event, {".pptx"})
-                if paths:
-                    self.set_files(paths)
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
-                return event.isAccepted()
-        tree = getattr(self, "video_tree", None)
-        if watched is tree or watched is getattr(self, "video_tree_viewport", None):
-            if event.type() in {QEvent.Type.DragEnter, QEvent.Type.DragMove}:
-                if self._dropped_paths(event, VIDEO_SUFFIXES):
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
-                return event.isAccepted()
-            if event.type() == QEvent.Type.Drop:
-                paths = self._dropped_paths(event, VIDEO_SUFFIXES)
-                if paths:
-                    event.acceptProposedAction()
-                    self.import_external_paths(paths)
-                else:
-                    event.ignore()
-                return event.isAccepted()
+            suffixes = {".pptx"}
+            handler = self.set_files
+        elif watched is getattr(self, "video_tree", None) or watched is getattr(
+            self, "video_tree_viewport", None
+        ):
+            suffixes = VIDEO_SUFFIXES
+            handler = self.import_external_paths
+        else:
+            return super().eventFilter(watched, event)
+        if event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop):
+            if self.is_running:
+                event.ignore()
+                return True
+            paths = accept_file_drop(event, suffixes)
+            if paths and event.type() == QEvent.Drop:
+                handler(paths)
+            return True
         return super().eventFilter(watched, event)
 
     def update_responsive_layout(self, width: int) -> None:
@@ -3194,30 +3177,16 @@ class MainWindow(QMainWindow):
         )
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        pptx_paths = self._dropped_paths(event, {".pptx"})
+        if self.is_running:
+            event.ignore()
+            return
+        pptx_paths = accept_file_drop(event, {".pptx"})
         if pptx_paths:
             self.set_files(pptx_paths)
-            event.acceptProposedAction()
             return
-        video_paths = self._dropped_paths(event, VIDEO_SUFFIXES)
+        video_paths = accept_file_drop(event, VIDEO_SUFFIXES)
         if video_paths:
             self.import_external_paths(video_paths)
-            event.acceptProposedAction()
-            return
-        event.ignore()
-
-    @staticmethod
-    def _dropped_paths(
-        event: QDragEnterEvent | QDragMoveEvent | QDropEvent,
-        suffixes: set[str],
-    ) -> list[Path]:
-        if not event.mimeData().hasUrls():
-            return []
-        return [
-            Path(url.toLocalFile())
-            for url in event.mimeData().urls()
-            if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in suffixes
-        ]
 
     def choose_input_pptx(self) -> None:
         selected, _ = QFileDialog.getOpenFileNames(
