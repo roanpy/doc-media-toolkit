@@ -71,6 +71,7 @@ from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     paint_empty_queue,
@@ -572,35 +573,15 @@ class FileListWidget(QListWidget):
         self.viewport().update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if any(
-                url.isLocalFile()
-                and url.toLocalFile()
-                .lower()
-                .endswith(SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
-                for url in urls
-            ):
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        paths: list[Path] = []
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in SUPPORTED_COMPACTOR_INPUT_EXTENSIONS:
-                paths.append(path)
+        paths = accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
         if paths:
             self.filesDropped.emit(paths)
-            event.acceptProposedAction()
-            return
-        event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):

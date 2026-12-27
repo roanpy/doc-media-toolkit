@@ -65,6 +65,7 @@ from PySide6.QtWidgets import (
 from pptx_tools.app_logging import configure_app_logging
 from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.language import detect_language as detect_system_language
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     paint_empty_queue,
@@ -724,35 +725,15 @@ class FileListWidget(QListWidget):
         self.viewport().update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if any(
-                url.isLocalFile()
-                and url.toLocalFile()
-                .lower()
-                .endswith(SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
-                for url in urls
-            ):
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        paths: list[Path] = []
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in SUPPORTED_WATERMARK_INPUT_EXTENSIONS:
-                paths.append(path)
+        paths = accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
         if paths:
             self.filesDropped.emit(paths)
-            event.acceptProposedAction()
-            return
-        event.ignore()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
@@ -776,29 +757,15 @@ class WatermarkImageDropButton(QPushButton):
         self.setAcceptDrops(True)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            for url in event.mimeData().urls():
-                if not url.isLocalFile():
-                    continue
-                path = Path(url.toLocalFile())
-                if path.suffix.lower() in WATERMARK_IMAGE_INPUT_EXTENSIONS:
-                    event.acceptProposedAction()
-                    return
-        event.ignore()
+        accept_file_drop(event, WATERMARK_IMAGE_INPUT_EXTENSIONS)
 
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
         self.dragEnterEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        for url in event.mimeData().urls():
-            if not url.isLocalFile():
-                continue
-            path = Path(url.toLocalFile())
-            if path.suffix.lower() in WATERMARK_IMAGE_INPUT_EXTENSIONS:
-                self.fileDropped.emit(path)
-                event.acceptProposedAction()
-                return
-        event.ignore()
+        paths = accept_file_drop(event, WATERMARK_IMAGE_INPUT_EXTENSIONS)
+        if paths:
+            self.fileDropped.emit(paths[0])
 
 
 class ElidedLabel(QLabel):

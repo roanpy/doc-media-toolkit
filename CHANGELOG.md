@@ -17,6 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Desktop workflows
 
+- Restore file drops in the embedded image library. File drops across the
+  four workspaces now refuse move-only drags and skip missing files.
+
+- Use native Open and Find shortcuts in the active workspace, with key hints in tooltips.
+
 - Unify the graphite and light workspaces. Center a single watermark sample
   with an automatic background and keep navigation out of the empty queue.
 - Toggle light or dark appearance without losing work. Simplify watermark samples,

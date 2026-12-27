@@ -156,6 +156,11 @@ All four main pages use the same header.
   preserve the full text in the tooltip.
 - No segmented-control pill around the tabs.
 - No page-specific header height or title size.
+- Use native Open (Command/Ctrl+O) for the active page's Add Files or
+  Open Library button. Find (Command/Ctrl+F) selects the current library
+  query without clearing it. Honor disabled controls and modal dialogs;
+  show the native key sequence in each tooltip. Help uses its own Find
+  shortcut. Compact search fields retain their full accessible name.
 
 ### 4.2 Bottom Status Bar
 
@@ -207,7 +212,10 @@ indicator; use text and, where useful, a small icon.
   are removed from the focus chain.
 - `Enter` activates the safe primary action, `Esc` closes a drawer or cancels
   a dialog, and `Delete` removes only the current removable queue item.
-- Drag/drop always has an equivalent button path.
+- Drag/drop always has an equivalent button path. File inputs accept
+  copy semantics only; never signal a successful move to the source app.
+  Check local files on drop, not during pointer movement. Reject missing
+  files, directories and unsupported formats; deduplicate in input order.
 - Status never depends on color alone; labels and icons carry the same meaning.
 - Minimum pointer target is 36 px and the visible keyboard focus ring is at
   least 2 px.

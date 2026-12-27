@@ -35,6 +35,7 @@ from pptx_tools.image_manager import ImageProject
 from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
     configure_ui_font,
@@ -391,6 +392,21 @@ class PendingImageCleanupDialog(QDialog):
         self.reload()
 
 
+IMAGE_INPUT_SUFFIXES = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".tif",
+    ".tiff",
+    ".pptx",
+    ".docx",
+    ".pdf",
+}
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -547,7 +563,8 @@ class MainWindow(QMainWindow):
         filter_row = QHBoxLayout()
         self.library_toolbar_layout = filter_row
         self.library_filter_input = QLineEdit()
-        self.library_filter_input.setPlaceholderText(tr("筛选名称、分类、格式或来源"))
+        self.library_filter_input.setToolTip(tr("筛选名称、分类、格式或来源"))
+        self.library_filter_input.setAccessibleName(tr("筛选名称、分类、格式或来源"))
         self.library_filter_input.setClearButtonEnabled(True)
         self.library_filter_input.setMinimumWidth(220)
         self.library_filter_input.setMaximumWidth(320)
@@ -760,6 +777,7 @@ class MainWindow(QMainWindow):
         self.status_label.setObjectName("projectPath")
         root.addWidget(self.status_label)
         self.content_widget = central
+        central.setAcceptDrops(True)
         central.installEventFilter(self)
         self.setCentralWidget(central)
         self.refresh_views()
@@ -851,23 +869,10 @@ class MainWindow(QMainWindow):
         self.add_pending_paths(paths)
 
     def add_pending_paths(self, paths: list[Path]) -> None:
-        supported = {
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".webp",
-            ".gif",
-            ".bmp",
-            ".tif",
-            ".tiff",
-            ".pptx",
-            ".docx",
-            ".pdf",
-        }
         known = {path.resolve() for path in self.pending_paths}
         for path in paths:
             resolved = path.expanduser().resolve()
-            if resolved.is_file() and resolved.suffix.lower() in supported:
+            if resolved.is_file() and resolved.suffix.lower() in IMAGE_INPUT_SUFFIXES:
                 if resolved not in known:
                     self.pending_paths.append(resolved)
                     known.add(resolved)
@@ -1150,6 +1155,9 @@ class MainWindow(QMainWindow):
 
     def update_responsive_layout(self, width: int) -> None:
         compact = width < 1180
+        self.library_filter_input.setPlaceholderText(
+            tr("名称、格式等") if compact else tr("筛选名称、分类、格式或来源")
+        )
         self.library_filter_input.setMinimumWidth(120 if compact else 220)
         self.library_filter_input.setMaximumWidth(180 if compact else 320)
         self.health_filter_combo.setVisible(compact)
@@ -1247,6 +1255,13 @@ class MainWindow(QMainWindow):
             return QPixmap()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is getattr(self, "content_widget", None) and event.type() in (
+            QEvent.DragEnter,
+            QEvent.DragMove,
+            QEvent.Drop,
+        ):
+            self._handle_import_drop(event)
+            return True
         # The shell takes the central widget; the original window no longer resizes.
         if (
             watched is getattr(self, "content_widget", None)
@@ -1662,19 +1677,19 @@ class MainWindow(QMainWindow):
             )
         )
 
+    def _handle_import_drop(self, event) -> None:
+        if self.worker_thread is not None:
+            event.ignore()
+            return
+        paths = accept_file_drop(event, IMAGE_INPUT_SUFFIXES)
+        if paths and event.type() == QEvent.Drop:
+            self.add_pending_paths(paths)
+
     def dragEnterEvent(self, event) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
+        self._handle_import_drop(event)
 
     def dropEvent(self, event) -> None:  # noqa: N802
-        paths = [
-            Path(url.toLocalFile())
-            for url in event.mimeData().urls()
-            if url.isLocalFile() and Path(url.toLocalFile()).is_file()
-        ]
-        if paths:
-            self.add_pending_paths(paths)
-            event.acceptProposedAction()
+        self._handle_import_drop(event)
 
     def show_error(self, message: str) -> None:
         QMessageBox.warning(self, tr("图片库"), message)
