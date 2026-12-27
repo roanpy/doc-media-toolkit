@@ -439,8 +439,8 @@ STRINGS = {
         "image_quality_mode_hint": "Quality is only used for image-based export; editable export does not use this quality preset.",
         "watermark_enable": "Add watermark",
         "watermark_switch": "Watermark",
-        "watermark_toggle_on": "Watermark On",
-        "watermark_toggle_off": "Watermark Off",
+        "watermark_toggle_on": "On",
+        "watermark_toggle_off": "Off",
         "watermark_type": "Type",
         "watermark_type_text": "Text",
         "watermark_type_image": "Image",
@@ -467,7 +467,7 @@ STRINGS = {
         "image_quality_low": "Low",
         "image_keep_videos": "Video keep",
         "image_keep_videos_button": "Reinsert",
-        "image_keep_videos_on": "Reinsert On",
+        "image_keep_videos_on": "Reinsert",
         "image_keep_videos_off": "Skip",
         "image_keep_videos_hint": "Image-based PPTX only: off means videos are not processed; on watermarks videos and tries to place them back. Failed reinsertion exports a _videos folder beside the output.",
         "image_keep_videos_warning": "Ungroup videos from other elements first, otherwise reinsertion may be misaligned.",
@@ -1740,7 +1740,7 @@ class MainWindow(QMainWindow):
         self.output_format_select.addItem(self.text["output_format_docx"], "docx")
         self.output_format_select.addItem(self.text["output_format_source"], "source")
         self.output_format_select.setMinimumHeight(top_control_height)
-        self.output_format_select.setMinimumContentsLength(2)
+        self.output_format_select.setMinimumContentsLength(0)
         self.output_format_select.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
@@ -1756,7 +1756,7 @@ class MainWindow(QMainWindow):
         self.output_mode_select.addItem(self.text["output_mode_image"], "image")
         self.output_mode_select.addItem(self.text["output_mode_not_applicable"], "na")
         self.output_mode_select.setMinimumHeight(top_control_height)
-        self.output_mode_select.setMinimumContentsLength(2)
+        self.output_mode_select.setMinimumContentsLength(0)
         self.output_mode_select.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
@@ -1857,7 +1857,7 @@ class MainWindow(QMainWindow):
         dpi_group_layout.setContentsMargins(0, 0, 0, 0)
         dpi_group_layout.setSpacing(4)
         dpi_label.setText("质量" if self.language == "zh" else "Quality")
-        dpi_label.setFixedWidth(28 if self.language == "zh" else 54)
+        dpi_label.setFixedWidth(28 if self.language == "zh" else 44)
         dpi_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.output_quality_label_widget = dpi_label
         dpi_group_layout.addWidget(dpi_label)
@@ -1872,7 +1872,7 @@ class MainWindow(QMainWindow):
         keep_videos_group.setObjectName("controlGroup")
         keep_videos_group.setProperty("plain", True)
         keep_videos_group_layout = QHBoxLayout(keep_videos_group)
-        keep_videos_group_layout.setContentsMargins(0, 0, 6, 0)
+        keep_videos_group_layout.setContentsMargins(0, 0, 8, 0)
         keep_videos_group_layout.setSpacing(4)
         keep_videos_label.setText(
             "内嵌视频" if self.language == "zh" else "Embedded video"
@@ -1907,12 +1907,13 @@ class MainWindow(QMainWindow):
         self.watermark_checkbox.setCheckable(True)
         self.watermark_checkbox.setChecked(True)
         self.watermark_checkbox.setMinimumHeight(30)
-        self.watermark_checkbox.setFixedWidth(62 if self.language == "zh" else 116)
+        self.watermark_checkbox.setFixedWidth(62 if self.language == "zh" else 72)
+        self.watermark_checkbox.setAccessibleName(self.text["watermark_switch"])
         self.watermark_checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
         self.watermark_checkbox.clicked.connect(self.on_settings_changed)
         switch_label = QLabel(self.text["watermark_switch"])
         switch_label.setObjectName("fieldLabel")
-        switch_label.setContentsMargins(8, 0, 0, 0)
+        switch_label.setContentsMargins(0, 0, 0, 0)
 
         kind_label = QLabel(self.text["watermark_type"])
         kind_label.setObjectName("fieldLabel")
@@ -2038,7 +2039,6 @@ class MainWindow(QMainWindow):
         for preset in WATERMARK_PRESETS:
             self.preset_select.addItem(preset[self.language], preset)
         self.preset_select.setMinimumHeight(30)
-        self.preset_select.setFixedWidth(108 if self.language == "zh" else 126)
 
         image_width_label = QLabel(self.text["watermark_image_width"])
         image_width_label.setObjectName("fieldLabel")
@@ -2101,7 +2101,7 @@ class MainWindow(QMainWindow):
         self.angle_input.valueChanged.connect(self.on_settings_changed)
 
         watermark_row = QGridLayout()
-        watermark_row.setHorizontalSpacing(10)
+        watermark_row.setHorizontalSpacing(6)
         watermark_row.setVerticalSpacing(8)
 
         switch_group = QWidget()
@@ -2112,7 +2112,7 @@ class MainWindow(QMainWindow):
         switch_group_layout.setSpacing(4)
         switch_group_layout.addWidget(switch_label)
         switch_group_layout.addWidget(self.watermark_checkbox)
-        switch_group.setFixedWidth(68 if self.language == "zh" else 116)
+        switch_group.setFixedWidth(self.watermark_checkbox.width())
         watermark_row.addWidget(switch_group, 0, 0)
 
         kind_group = QWidget()
@@ -2128,7 +2128,7 @@ class MainWindow(QMainWindow):
         kind_buttons.addWidget(self.watermark_image_kind_button)
         kind_group_layout.addWidget(kind_label)
         kind_group_layout.addLayout(kind_buttons)
-        kind_group.setFixedWidth(106 if self.language == "zh" else 122)
+        kind_group.setFixedWidth(100 if self.language == "zh" else 116)
         watermark_row.addWidget(kind_group, 0, 1)
 
         text_group = QWidget()
@@ -2174,8 +2174,10 @@ class MainWindow(QMainWindow):
         image_width_group_layout.addWidget(self.image_width_input)
         self.watermark_image_width_group = image_width_group
         watermark_row.addWidget(image_width_group, 0, 2)
-        preset_group.setFixedWidth(108 if self.language == "zh" else 126)
-        image_width_group.setFixedWidth(108 if self.language == "zh" else 126)
+        for group in (preset_group, image_width_group):
+            group.setMinimumWidth(0)
+            group.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.preset_select.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         watermark_row.setColumnStretch(0, 0)
         watermark_row.setColumnStretch(1, 0)
         watermark_row.setColumnStretch(2, 1)
@@ -2238,7 +2240,8 @@ class MainWindow(QMainWindow):
         preset_hint_row.setSpacing(8)
         preset_hint_title = QLabel(self.text["watermark_preset_hint"])
         preset_hint_title.setObjectName("fieldLabel")
-        preset_hint_title.setFixedWidth(side_label_width)
+        preset_hint_title.setVisible(False)
+        self.preset_hint_title = preset_hint_title
         preset_hint_row.addWidget(preset_hint_title, 0, Qt.AlignVCenter)
         preset_hint_content = QWidget()
         preset_hint_content_layout = QVBoxLayout(preset_hint_content)
@@ -2249,9 +2252,9 @@ class MainWindow(QMainWindow):
         self.preset_hint_label.setWordWrap(True)
         self.preset_hint_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.preset_hint_label.setMinimumHeight(48)
-        self.preset_hint_label.setMaximumHeight(58)
+        self.preset_hint_label.setAccessibleName(self.text["watermark_preset_hint"])
         self.preset_hint_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         preset_hint_content_layout.addWidget(self.preset_hint_label)
 
@@ -2655,9 +2658,8 @@ class MainWindow(QMainWindow):
             self.dpi_select,
             self.color_select,
         ):
-            control.setMinimumWidth(
-                max(control.minimumWidth(), control.sizeHint().width())
-            )
+            control.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            control.setMinimumWidth(control.sizeHint().width())
         self.clear_preview(self.text["preview_waiting"])
         QTimer.singleShot(0, self.update_preview_geometry)
 
@@ -2749,8 +2751,9 @@ class MainWindow(QMainWindow):
             }
             QLineEdit { padding: 0 12px; }
             QSpinBox, QDoubleSpinBox { padding-right: 10px; }
+            QComboBox { padding: 0 2px 0 8px; }
             QComboBox#colorSelect {
-                padding: 0 26px 0 8px;
+                padding: 0 2px 0 8px;
                 font-size: 13px;
             }
             QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {
@@ -2896,9 +2899,9 @@ class MainWindow(QMainWindow):
                 font-weight: 700;
             }
             QPushButton#toggleButton[active="true"] {
-                background: #f97316;
-                color: #ffffff;
-                border: 1px solid #fb923c;
+                background: #233c50;
+                color: #edf6ff;
+                border: 1px solid #537795;
             }
             QPushButton#toggleButton[active="false"] {
                 background: #1e293b;
@@ -2919,8 +2922,8 @@ class MainWindow(QMainWindow):
                 color: #94a3b8;
                 border: 1px solid #334155;
                 border-radius: 0;
-                padding: 0 6px;
-                min-width: 42px;
+                padding: 0 3px;
+                min-width: 0;
                 min-height: 28px;
                 font-size: 13px;
                 font-weight: 700;
@@ -3205,13 +3208,18 @@ class MainWindow(QMainWindow):
         left_width = 260 if compact else 320
         right_width = 310 if compact else 410
         if self.language == "en":
-            self.keep_videos_checkbox.setFixedWidth(58 if compact else 108)
-            self.preset_select.setFixedWidth(108 if compact else 126)
+            self.keep_videos_checkbox.setFixedWidth(80 if compact else 108)
             self.keep_videos_label_widget.setText(
                 "Video" if compact else "Embedded video"
             )
             self.keep_videos_label_widget.setFixedWidth(40 if compact else 96)
-            self.keep_videos_group.setMinimumWidth(128 if compact else 218)
+        else:
+            self.keep_videos_label_widget.setText("视频" if compact else "内嵌视频")
+            self.keep_videos_label_widget.setFixedWidth(28 if compact else 56)
+        self.preset_hint_title.setVisible(not compact)
+        self.keep_videos_group.setMinimumWidth(
+            130 if compact else (166 if self.language == "zh" else 218)
+        )
         self.left_pane.setFixedWidth(left_width)
         self.right_pane.setMinimumWidth(right_width)
         self.right_pane.setMaximumWidth(330 if compact else 460)

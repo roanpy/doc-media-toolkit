@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QSettings, QThread, Qt, QUrl
+from PySide6.QtCore import QThread, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from pptx_tools.manager_i18n import tr
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
     configure_ui_font,
     format_user_file_size,
@@ -412,9 +413,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(IMAGE_MANAGER_STYLESHEET)
         self._build_ui()
         install_control_help(self)
-        last_project = QSettings("Doc Media Toolkit", "Doc Media Toolkit").value(
-            "image_manager/last_project", "", str
-        )
+        last_project = toolkit_settings().value("image_manager/last_project", "", str)
         if last_project and (Path(last_project) / "image-project.json").is_file():
             self.open_project(Path(last_project), report_errors=False)
 
@@ -498,7 +497,7 @@ class MainWindow(QMainWindow):
         settings_row.addWidget(QLabel(tr("最小尺寸")))
         self.min_width_spin = QSpinBox()
         self.min_height_spin = QSpinBox()
-        image_settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        image_settings = toolkit_settings()
         for spinbox, key, prefix in (
             (self.min_width_spin, "image_manager/min_width", tr("宽 ")),
             (self.min_height_spin, "image_manager/min_height", tr("高 ")),
@@ -760,11 +759,11 @@ class MainWindow(QMainWindow):
         self.status_label.setObjectName("projectPath")
         root.addWidget(self.status_label)
         self.setCentralWidget(central)
-        self._sync_actions()
+        self.refresh_views()
 
     def on_activated(self) -> None:
         if self.project is None:
-            settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+            settings = toolkit_settings()
             last_project = settings.value("image_manager/last_project", "", str)
             if last_project and (Path(last_project) / "image-project.json").is_file():
                 self.open_project(Path(last_project), report_errors=False)
@@ -807,9 +806,7 @@ class MainWindow(QMainWindow):
 
     def _set_project(self, project: ImageProject) -> None:
         self.project = project
-        QSettings("Doc Media Toolkit", "Doc Media Toolkit").setValue(
-            "image_manager/last_project", str(project.root)
-        )
+        toolkit_settings().setValue("image_manager/last_project", str(project.root))
         self.project_path.setText(
             f"{tr('当前图片库：')}{project.data['name']}{tr(' · ')}{project.root}"
         )
@@ -826,7 +823,7 @@ class MainWindow(QMainWindow):
         self.refresh_views()
 
     def _minimum_size_changed(self, key: str, value: int) -> None:
-        QSettings("Doc Media Toolkit", "Doc Media Toolkit").setValue(key, value)
+        toolkit_settings().setValue(key, value)
         if self.project is not None:
             self.refresh_views()
 
@@ -1351,7 +1348,7 @@ class MainWindow(QMainWindow):
         if asset is None or self.project is None or config is None:
             self.show_error(tr("请先在顶栏设置中配置支持图片输入的 AI。"))
             return
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         privacy_key = f"ai/privacy_confirmed/{privacy_scope(config)}"
         if not settings.value(privacy_key, False, bool):
             sent_content = (

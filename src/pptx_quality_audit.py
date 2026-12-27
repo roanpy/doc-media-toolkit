@@ -6,7 +6,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from PySide6.QtCore import QObject, Signal
 from PIL import Image, ImageChops, UnidentifiedImageError
@@ -57,16 +57,14 @@ class QualityAuditWorker(QObject):
     def _is_standalone_report(report_data: dict) -> bool:
         return str(report_data.get("input_kind", "")).startswith("standalone_")
 
-    @staticmethod
     def _copy_standalone_assets(
-        report_data: dict,
+        self,
         assets_to_check: list[dict],
         original_dir: Path,
         compressed_dir: Path,
     ) -> bool:
-        input_path = Path(report_data.get("input_pptx") or "")
-        output_path = Path(report_data.get("output_pptx") or "")
-        if not input_path.exists() or not output_path.exists():
+        input_path, output_path = self.original_source, self.output_pptx
+        if not input_path.is_file() or not output_path.is_file():
             return False
         for asset in assets_to_check:
             orig_target = QualityAuditWorker._asset_target(
@@ -118,7 +116,13 @@ class QualityAuditWorker(QObject):
                     return False
                 first_rgba = first_image.convert("RGBA")
                 second_rgba = second_image.convert("RGBA")
-                return ImageChops.difference(first_rgba, second_rgba).getbbox() is None
+                # Pillow defaults to alpha-only bounds for RGBA images.
+                return (
+                    ImageChops.difference(first_rgba, second_rgba).getbbox(
+                        alpha_only=False
+                    )
+                    is None
+                )
         except (UnidentifiedImageError, OSError, ValueError):
             return False
 
@@ -259,10 +263,11 @@ class QualityAuditWorker(QObject):
 
     def run(self) -> None:
         results: list[AuditResult] = []
-        temp_dir = Path(tempfile.mkdtemp(prefix="pptx_audit_"))
+        temp_dir = None
         completed = False
 
         try:
+            temp_dir = Path(tempfile.mkdtemp(prefix="pptx_audit_"))
             if not self.report_path.exists():
                 self.log.emit("找不到对应的报告文件 (report.json)，无法进行跑分对比。")
                 return
@@ -272,13 +277,14 @@ class QualityAuditWorker(QObject):
                     self.report_path, source="Quality audit report"
                 )
                 output_pptx_str = report_data.get("output_pptx")
-                if not output_pptx_str or not Path(output_pptx_str).exists():
-                    self.log.emit("报告中指定的输出 PPTX 不存在，无法对比。")
+                if (
+                    not isinstance(output_pptx_str, str)
+                    or not self.output_pptx.is_file()
+                    or Path(output_pptx_str).resolve() != self.output_pptx.resolve()
+                ):
+                    self.log.emit("输出缺失或与报告不匹配 / Output mismatch.")
                     return
-                # Only fallback if self.output_pptx is a dummy
-                if str(self.output_pptx) == "dummy" or not self.output_pptx.exists():
-                    self.output_pptx = Path(output_pptx_str)
-            except Exception as e:
+            except (OSError, ValueError, TypeError, SystemExit) as e:
                 self.log.emit(f"读取报告文件失败: {e}")
                 return
 
@@ -333,7 +339,7 @@ class QualityAuditWorker(QObject):
 
             if self._is_standalone_report(report_data):
                 if not self._copy_standalone_assets(
-                    report_data, assets_to_check, original_dir, compressed_dir
+                    assets_to_check, original_dir, compressed_dir
                 ):
                     self.log.emit("报告中指定的独立媒体输入或输出不存在，无法对比。")
                     return
@@ -388,8 +394,20 @@ class QualityAuditWorker(QObject):
                     self.progress.emit(percent, f"正在并发评估... {percent}%")
             completed = True
 
+        except (
+            BadZipFile,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RuntimeError,
+        ) as exc:
+            self.log.emit(f"画质评估失败 / Quality audit failed: {exc}")
+            results.clear()
         finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
             if completed and not self.cancel_requested:
                 self.progress.emit(100, "画质评估完成")
             self.finished.emit(results)

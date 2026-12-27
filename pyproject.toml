@@ -73,6 +73,7 @@ version = { attr = "pptx_tools.__version__" }
 config = ["config/*.json"]
 assets = ["assets/*.icns", "assets/*.ico", "assets/*.png", "assets/*.svg"]
 "assets/fonts" = ["assets/fonts/*"]
+"assets/icons" = ["assets/icons/*.svg", "assets/icons/PHOSPHOR-LICENSE.txt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

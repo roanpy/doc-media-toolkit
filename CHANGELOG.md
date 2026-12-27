@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Desktop workflows
+
+- Honor isolated INI preferences during GUI tests and screenshot capture. Both libraries
+  use the shell language and a dark alternate-row background.
+- Switch tools with labeled icons and native keyboard controls, without fading the workspace.
+  Keep watermark controls readable in compact windows and the skip-compressed option visible at all widths.
+- Check every RGBA channel before accepting a fallback perfect image score. Skip
+  unavailable audits without recursion and finish one audit thread before starting the next.
+- Keep unrelated rows during incremental retries and reject reports pointing to a different output file.
+
 ### Security
 
 - Reject remote plaintext-HTTP AI endpoints before any request is sent. HTTP is

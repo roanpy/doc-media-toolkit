@@ -13,7 +13,6 @@ from typing import Any
 from PySide6.QtCore import (
     QEvent,
     QObject,
-    QSettings,
     QThread,
     QTimer,
     Qt,
@@ -69,6 +68,7 @@ from pptx_output_watermark.process_utils import terminate_active_processes
 from pptx_tools.manager_i18n import tr
 from pptx_tools.app_logging import configure_app_logging, log_directory
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
     configure_ui_font,
     format_user_file_size,
@@ -472,7 +472,7 @@ class PptxUpgradeReviewDialog(QDialog):
         summary.setWordWrap(True)
         layout.addWidget(summary)
 
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         tier_row = QHBoxLayout()
         tier_row.addWidget(QLabel(tr("回填质量")))
         self.tier_combo = QComboBox()
@@ -1588,7 +1588,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.setMinimumSize(880, 560)
         self.resize(960, 620)
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         self.project: VideoProject | None = None
         self.input_paths: list[Path] = []
         self.is_running = False

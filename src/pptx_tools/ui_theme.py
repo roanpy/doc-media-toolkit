@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pptx_output_watermark.font_assets import resource_root
 from pptx_tools.manager_i18n import tr
 
 UI_FONT_CANDIDATES = (
@@ -212,6 +213,14 @@ QPushButton#helpIconButton {
     min-height: 30px;
     max-height: 30px;
 }
+"""
+_CHECK_ICON = resource_root() / "assets" / "icons" / "check.svg"
+SHARED_MAIN_QSS += f"""
+QCheckBox::indicator:checked {{
+    image: url("{_CHECK_ICON.as_posix()}");
+    background: #f97316;
+    border-color: #fb923c;
+}}
 """
 
 SHARED_DIALOG_QSS = """

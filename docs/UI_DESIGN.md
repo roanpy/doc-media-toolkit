@@ -117,7 +117,7 @@ apparent size differs from this table, this table wins.
 - Control radius: 8 px
 - Panel/dialog radius: 10 px
 - Borders: 1 px
-- Active tab underline: 2 px
+- Active navigation: subtle tinted surface, high-contrast label and icon
 
 ### 3.4 Effects and Control States
 
@@ -130,8 +130,8 @@ apparent size differs from this table, this table wins.
 - Shadows are reserved for modal dialogs and the overlay detail drawer:
   24 px blur, low-opacity black, no colored shadow.
 - Disabled controls keep readable text and never resemble selected controls.
-- Motion is limited to 160-220 ms tab underline, drawer, disclosure, and
-  opacity transitions. Processing progress is not decorative animation.
+- Switch workspaces immediately. Reserve motion for drawers and disclosures;
+  do not fade work in progress or the entire page.
 
 ## 4. Shared Application Shell
 
@@ -140,12 +140,13 @@ All four main pages use the same header.
 ### 4.1 Main Header
 
 - Left: current tool title and one-line subtitle.
-- Center: equal-width text tabs:
-  `水印导出 / 动态压缩 / 视频库 / 图片库`.
-- Right: circular help button.
-- Active tab: orange text and a 2 px underline.
-- Inactive tabs: muted text.
-- No filled active tab.
+- Center: four equal-width, checkable icon-and-label buttons. Keep the full
+  workspace name and native shortcut in the tooltip. Support arrow keys,
+  Home/End, number keys and visible focus.
+- Right: settings and help buttons.
+- Active tab: orange label on a subtly tinted rounded rectangle.
+- Inactive tabs: muted text. Truncate title metadata with an ellipsis and
+  preserve the full text in the tooltip.
 - No segmented-control pill around the tabs.
 - No page-specific header height or title size.
 
@@ -470,8 +471,8 @@ representative poster with in-place playback.
 The following adjustments were reconfirmed on 2026-07-24 and override older
 mockup details:
 
-1. Shared navigation uses orange text plus a centered short underline, not a
-   filled pill. Hover feedback and the underline transition use 180 ms.
+1. Shared navigation uses native button states. Keyboard focus and selection
+   remain distinguishable, including during rapid workspace changes.
 2. The watermark file queue is not narrower than the table content at the
    reference workspace. The preview width is reduced before queue text becomes
    unreadable.

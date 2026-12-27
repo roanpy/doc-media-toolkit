@@ -66,6 +66,7 @@ QMenu::item { border-radius: 5px; padding: 5px 22px 5px 8px; }
 QMenu::item:selected { background: #243244; }
 QMenu::item:disabled { color: #64748b; }
 QMenu::separator { height: 1px; background: #334155; margin: 4px 6px; }
+QTreeWidget { alternate-background-color: #131f2d; }
 QTreeWidget::item { min-height: 28px; }
 QTreeWidget::item:selected { background: #12385f; color: white; }
 QHeaderView::section { background: #18212d; color: #cbd5e1; border: 0; padding: 6px 5px; font-size: 12px; font-weight: 600; }

@@ -106,6 +106,7 @@ from pptx_tools.video_manager_gui import (
     _format_duration,
     _format_position,
 )
+from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
@@ -437,7 +438,7 @@ class AutomaticAuditWorkflowTest(unittest.TestCase):
             window.close()
 
     def test_video_library_archive_is_opt_in_by_default(self) -> None:
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         keys = (
             "compression/archive_videos",
             "compression/archive_source_quality",
@@ -480,7 +481,7 @@ class AutomaticAuditWorkflowTest(unittest.TestCase):
                 window.close()
 
     def test_compression_shows_and_can_change_archive_library(self) -> None:
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         previous = settings.value("video_manager/last_project")
         window = None
         try:
@@ -521,7 +522,7 @@ class AutomaticAuditWorkflowTest(unittest.TestCase):
     def test_video_and_image_audit_thresholds_are_independent_and_persisted(
         self,
     ) -> None:
-        settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        settings = toolkit_settings()
         keys = (
             "compression/video_ssim_threshold",
             "compression/video_ssim_threshold_manual",
@@ -582,7 +583,7 @@ class DesktopLifecycleTest(unittest.TestCase):
     def setUp(self) -> None:
         self.addCleanup(set_language, current_language())
         set_language("zh")
-        self.settings = QSettings("Doc Media Toolkit", "Doc Media Toolkit")
+        self.settings = toolkit_settings()
         self.last_project = self.settings.value("video_manager/last_project")
         self.library_sort = self.settings.value("video_library/sort")
         self.library_sort_descending = self.settings.value(
@@ -591,6 +592,16 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.settings.remove("video_manager/last_project")
         self.settings.remove("video_library/sort")
         self.settings.remove("video_library/sort_descending")
+
+    def test_isolated_preferences_never_fall_back_to_desktop_libraries(self) -> None:
+        settings = toolkit_settings()
+        self.assertEqual(settings.format(), QSettings.IniFormat)
+        self.assertFalse(settings.fallbacksEnabled())
+        self.assertTrue(
+            Path(settings.fileName())
+            .resolve()
+            .is_relative_to(Path(_SETTINGS_DIR.name).resolve())
+        )
 
     def test_temporary_library_is_not_restored_as_default(self) -> None:
         key = "image_manager/last_project"
@@ -1130,6 +1141,62 @@ class DesktopLifecycleTest(unittest.TestCase):
                 window.embedded_tools[3].window.pending_paths, [source.resolve()]
             )
         window.close()
+
+    def test_workspace_buttons_and_compact_controls_survive_resizing(self) -> None:
+        with patch.dict(os.environ, {"PPTX_TOOLS_LANG": "en"}):
+            window = ToolboxMainWindow()
+        self.addCleanup(window.close)
+        window.show()
+        self.assertEqual(current_language(), "en")
+        image_library = window.embedded_tools[3].window
+        self.assertIsNone(image_library.project)
+        self.assertTrue(image_library.tree.isHidden())
+        self.assertTrue(image_library.detail_drawer.isHidden())
+        self.assertIn(
+            "alternate-background-color", window.embedded_tools[3].widget.styleSheet()
+        )
+        for index in (1, 3, 2, 0):
+            button = window.switcher.group.button(index)
+            self.assertFalse(button.icon().pixmap(16, 16).isNull())
+            self.assertIn(window.tabs.tabText(index), button.toolTip())
+            button.click()
+            self.assertEqual(window.tabs.currentIndex(), index)
+            self.assertTrue(button.isChecked())
+            self.assertIsNone(window.tabs.currentWidget().graphicsEffect())
+        watermark, compression = (tool.window for tool in window.embedded_tools[:2])
+        for width in (880, 960, 1440, 880):
+            window.resize(width, 620)
+            window.tabs.setCurrentIndex(0)
+            QApplication.processEvents()
+            for field in (
+                watermark.output_format_select,
+                watermark.output_mode_select,
+                watermark.dpi_select,
+                watermark.preset_select,
+            ):
+                self.assertTrue(
+                    field.parentWidget().rect().contains(field.geometry()),
+                    (field.currentText(), width),
+                )
+            buttons = (
+                watermark.watermark_checkbox,
+                watermark.watermark_text_kind_button,
+                watermark.watermark_image_kind_button,
+                watermark.preset_select,
+            )
+            for first, second in zip(buttons, buttons[1:]):
+                self.assertLessEqual(
+                    first.mapTo(window, QPoint(first.width(), 0)).x(),
+                    second.mapTo(window, QPoint()).x(),
+                )
+            window.tabs.setCurrentIndex(1)
+            QApplication.processEvents()
+            self.assertTrue(compression.skip_compressed_checkbox.isVisible())
+            for check in (
+                compression.auto_optimize_checkbox,
+                compression.target_gpu_checkbox,
+            ):
+                self.assertGreaterEqual(check.width(), check.sizeHint().width())
 
     def test_shared_shell_uses_canonical_header_and_text_tabs(self) -> None:
         with patch.dict(os.environ, {"PPTX_TOOLS_LANG": "en"}, clear=False):
@@ -1841,8 +1908,12 @@ class DesktopLifecycleTest(unittest.TestCase):
             window.show()
             QApplication.processEvents()
             for tab_index in range(window.tabs.count()):
+                # Qt can defer geometry for hidden pages until first activation.
+                window.tabs.setCurrentIndex(tab_index)
+                QApplication.processEvents()
                 page = window.tabs.widget(tab_index)
                 self.assertIsNotNone(page)
+                self.assertTrue(page.isVisible())
                 margins = page.layout().contentsMargins()  # type: ignore[union-attr]
                 self.assertEqual(margins.top(), 6, window.tabs.tabText(tab_index))
                 content_frame = next(
@@ -3121,7 +3192,7 @@ class BackfillTierDialogTest(unittest.TestCase):
     def setUp(self) -> None:
         _FakeSettings.store.clear()
         self._settings_patch = patch(
-            "pptx_tools.video_manager_gui.QSettings", _FakeSettings
+            "pptx_tools.video_manager_gui.toolkit_settings", _FakeSettings
         )
         self._thumb_patch = patch(
             "pptx_tools.video_manager_gui._set_video_thumbnail", lambda *a, **k: None

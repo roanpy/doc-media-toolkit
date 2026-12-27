@@ -4912,7 +4912,10 @@ def compact_failed_assets_into_output(
     video_profile = getattr(args, "profile", "high") or "high"
     image_profile = getattr(args, "image_profile", "high") or "high"
     input_pptx = Path(args.input_pptx).expanduser().resolve()
-    base_output_pptx = Path(base_output_pptx).expanduser().resolve()
+    base_output_pptx = Path(base_output_pptx).expanduser()
+    if base_output_pptx.is_symlink() or base_output_pptx.resolve() == input_pptx:
+        raise SystemExit("Optimization needs a separate, non-symlink output.")
+    base_output_pptx = base_output_pptx.resolve()
     report_path = Path(report_path).expanduser().resolve()
     if not input_pptx.exists():
         raise SystemExit(f"Input file not found: {input_pptx}")
@@ -4931,11 +4934,11 @@ def compact_failed_assets_into_output(
         }
 
     report_data = load_json_file(report_path, source="Report")
-    output_pptx = (
-        Path(report_data.get("output_pptx") or base_output_pptx).expanduser().resolve()
-    )
-    if not output_pptx.exists():
-        output_pptx = base_output_pptx
+    # A stale sidecar is not authority to overwrite another presentation.
+    reported = report_data.get("output_pptx")
+    if not isinstance(reported, str) or Path(reported).resolve() != base_output_pptx:
+        raise SystemExit("Report does not match the selected compression output.")
+    output_pptx = base_output_pptx
 
     if progress_callback is not None:
         progress_callback(0, 1, "正在解析演示文稿")
