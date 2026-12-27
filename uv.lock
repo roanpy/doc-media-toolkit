@@ -108,7 +108,7 @@ requires-dist = [
     { name = "pikepdf", specifier = ">=10.0" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "pyinstaller", marker = "extra == 'build'", specifier = ">=6.0" },
-    { name = "pypdf", specifier = ">=6.16.1" },
+    { name = "pypdf", specifier = ">=7.4.2" },
     { name = "pypdfium2", specifier = ">=4.0" },
     { name = "pyside6", specifier = ">=6.9" },
     { name = "python-pptx", specifier = ">=1.0.2" },

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -14,7 +16,7 @@ from pptx_video_compactor import (
 
 from .dependencies import missing_dependency_message
 from .models import ExportArtifacts, ExportOptions
-from .pdf_io import open_pdf_reader
+from .pdf_io import configure_pypdf_limits, open_pdf_reader
 from .pdf_rendering import batch_render_pdf_slides
 from .pdf_watermark import apply_watermark_to_pdf
 from .pptx_fonts import replace_pptx_fonts
@@ -59,11 +61,19 @@ def _render_limits_for_dpi(dpi: int) -> tuple[int, int]:
 
 def default_output_path(input_path: Path, output_format: str, output_mode: str) -> Path:
     if is_standalone_image_input(input_path) or is_standalone_video_input(input_path):
-        return input_path.with_name(f"{input_path.stem}_watermarked.{output_format}")
-    if output_format == "docx":
-        return input_path.with_name(f"{input_path.stem}_images_watermarked.docx")
-    suffix = f"_{output_mode}_watermarked.{output_format}"
-    return input_path.with_name(f"{input_path.stem}{suffix}")
+        suffix = "_watermarked"
+    elif output_format == "docx":
+        suffix = "_images_watermarked"
+    else:
+        suffix = f"_{output_mode}_watermarked"
+    for index in range(1, 10001):
+        number = "" if index == 1 else f"_{index}"
+        candidate = input_path.with_name(
+            f"{input_path.stem}{suffix}{number}.{output_format}"
+        )
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+    raise FileExistsError("No available watermark output name")
 
 
 def effective_output_format(input_path: Path, requested_output_format: str) -> str:
@@ -274,29 +284,86 @@ def export_document(
     logger=print,
 ) -> Path:
     input_path = options.input_path.resolve()
-    if not input_path.exists():
+    if not input_path.is_file():
         raise FileNotFoundError(f"Input file not found: {input_path}")
     dependency_message = missing_dependency_message(options)
     if dependency_message:
         raise RuntimeError(dependency_message)
 
-    is_pdf = input_path.suffix.lower() == ".pdf"
-    is_pptx = input_path.suffix.lower() == ".pptx"
-    is_image = is_standalone_image_input(input_path)
-    is_video = is_standalone_video_input(input_path)
     resolved_output_format = effective_output_format(input_path, options.output_format)
     if options.output_path is None:
         output_path = default_output_path(
             input_path,
             resolved_output_format,
             options.output_mode,
-        ).resolve()
+        )
     else:
-        output_path = options.output_path.resolve()
+        output_path = options.output_path.absolute()
         expected_suffix = f".{resolved_output_format}"
         if output_path.suffix.lower() != expected_suffix:
             output_path = output_path.with_suffix(expected_suffix)
+        sources = [input_path]
+        mark = options.watermark
+        if mark.enabled and mark.kind == "image" and mark.image_path is not None:
+            sources.append(mark.image_path)
+        if output_path.is_symlink() or (
+            output_path.exists()
+            and any(output_path.samefile(source) for source in sources)
+        ):
+            raise ValueError("Output must not overwrite the source or a symbolic link")
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Finish every stage (including embedded video processing) before publishing.
+    with tempfile.TemporaryDirectory(dir=output_path.parent, prefix=".dmt-") as folder:
+        staged = _render_export(
+            options,
+            input_path,
+            Path(folder) / output_path.name,
+            output_path,
+            resolved_output_format,
+            logger,
+        )
+        if not staged.is_file() or not staged.stat().st_size:
+            raise RuntimeError("Export produced no output")
+        if options.output_path is None:
+            # Publish without a placeholder or a check-then-overwrite race.
+            try:
+                os.link(staged, output_path)
+                return output_path
+            except FileExistsError:
+                raise
+            except OSError:
+                pass
+            # Exclusive creation also works on volumes without hard-link support.
+            with output_path.open("xb") as reservation:
+                identity = os.fstat(reservation.fileno())
+            try:
+                staged.replace(output_path)
+            except OSError:
+                if (
+                    output_path.exists()
+                    and os.path.samestat(identity, output_path.lstat())
+                    and not output_path.stat().st_size
+                ):
+                    output_path.unlink()
+                raise
+        else:
+            staged.replace(output_path)
+    return output_path
+
+
+@configure_pypdf_limits()
+def _render_export(
+    options: ExportOptions,
+    input_path: Path,
+    output_path: Path,
+    final_path: Path,
+    resolved_output_format: str,
+    logger,
+) -> Path:
+    is_pdf = input_path.suffix.lower() == ".pdf"
+    is_pptx = input_path.suffix.lower() == ".pptx"
+    is_image = is_standalone_image_input(input_path)
+    is_video = is_standalone_video_input(input_path)
     artifacts = ExportArtifacts()
 
     try:
@@ -436,7 +503,7 @@ def export_document(
             logger(f"Reinserted {inserted} video placement(s)")
             return built_output
         except Exception as exc:
-            sidecar = export_sidecar_videos(built_output, assets)
+            sidecar = export_sidecar_videos(final_path, assets)
             if sidecar is not None:
                 logger(
                     f"Video reinsertion failed; exported watermarked sidecar videos to {sidecar.directory}"

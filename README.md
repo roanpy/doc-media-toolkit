@@ -58,6 +58,12 @@ This is not a general-purpose video or image editor. Its media features exist to
 
 ### Watermark export
 
+Automatic filenames gain a numeric suffix if already taken. An explicit CLI
+output can replace a previous result only after rendering succeeds. A failed PDF
+conversion is reported for that file, never replaced by an editable slide deck.
+Standalone image watermarking supports single frames only. Animated images
+and multi-page TIFFs are rejected rather than reduced to their first frame.
+
 ![English watermark export workspace](docs/images/doc-media-toolkit-watermark-en.png)
 
 ### AI and library settings

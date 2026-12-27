@@ -989,6 +989,8 @@ def watermark_videos_in_editable_pptx(
 
 
 def _copy_pptx(source: Path, target: Path) -> Path:
+    if source.resolve() == target.resolve():
+        return target
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
     return target

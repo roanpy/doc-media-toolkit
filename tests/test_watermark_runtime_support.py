@@ -294,19 +294,21 @@ class WordPdfRuntimeTest(unittest.TestCase):
 
 class PdfResourceLimitsTest(unittest.TestCase):
     def test_pypdf_array_stream_limit_is_not_relaxed(self) -> None:
-        from pypdf import filters
+        from pypdf import apply_configuration, get_configuration
 
-        original_declared = filters.MAX_DECLARED_STREAM_LENGTH
-        original_array = filters.MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH
-        try:
-            filters.MAX_DECLARED_STREAM_LENGTH = 75_000_000
-            filters.MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH = 75_000_000
-            configure_pypdf_limits()
-            self.assertEqual(filters.MAX_DECLARED_STREAM_LENGTH, MAX_PDF_STREAM_LENGTH)
-            self.assertEqual(filters.MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH, 75_000_000)
-        finally:
-            filters.MAX_DECLARED_STREAM_LENGTH = original_declared
-            filters.MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH = original_array
+        with apply_configuration(
+            maximum_declared_stream_length=75_000_000,
+            array_based_stream_maximum_output_length=75_000_000,
+        ) as original:
+            with configure_pypdf_limits():
+                config = get_configuration()
+                self.assertEqual(
+                    config.maximum_declared_stream_length, MAX_PDF_STREAM_LENGTH
+                )
+                self.assertEqual(
+                    config.array_based_stream_maximum_output_length, 75_000_000
+                )
+            self.assertEqual(get_configuration(), original)
 
     def test_render_scale_is_bounded_before_bitmap_allocation(self) -> None:
         scale = _bounded_render_scale(

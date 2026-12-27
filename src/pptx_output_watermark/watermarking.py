@@ -162,6 +162,10 @@ def apply_watermark_to_image(
     jpeg_quality: int = 95,
 ) -> Path:
     with Image.open(image_path) as base:
+        if getattr(base, "n_frames", 1) > 1:
+            raise ValueError(
+                "Multi-frame image watermarking is unsupported / 暂不支持多帧图片水印"
+            )
         rgba = base.convert("RGBA")
         overlay = build_watermark_overlay(rgba.size, options)
         combined = Image.alpha_composite(rgba, overlay)
@@ -171,7 +175,7 @@ def apply_watermark_to_image(
         if suffix in PNG_OUTPUT_EXTENSIONS:
             combined.save(output_path, format="PNG", optimize=True)
         elif suffix in WEBP_OUTPUT_EXTENSIONS:
-            combined.convert("RGB").save(
+            combined.save(
                 output_path,
                 format="WEBP",
                 quality=normalized_quality,
@@ -185,14 +189,14 @@ def apply_watermark_to_image(
                 optimize=True,
                 progressive=True,
             )
+        elif suffix in {".tif", ".tiff"}:
+            combined.save(output_path, format="TIFF", compression="tiff_deflate")
+        elif suffix == ".bmp":
+            combined.convert("RGB").save(output_path, format="BMP")
+        elif suffix == ".gif":
+            combined.save(output_path, format="GIF")
         else:
-            combined.convert("RGB").save(
-                output_path,
-                format="JPEG",
-                quality=normalized_quality,
-                optimize=True,
-                progressive=True,
-            )
+            raise ValueError(f"Unsupported watermark image output: {suffix}")
     return output_path
 
 
