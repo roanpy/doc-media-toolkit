@@ -31,7 +31,6 @@ from PySide6.QtGui import (
     QIcon,
     QKeyEvent,
     QPainter,
-    QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import (
@@ -67,6 +66,8 @@ from pptx_tools.app_logging import configure_app_logging
 from pptx_tools.appearance import apply_sheet, ui_color
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.ui_theme import (
+    CleanComboBox,
+    paint_empty_queue,
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
@@ -240,6 +241,7 @@ PREVIEW_BACKGROUND_THEMES = [
         "panel": "#1D4ED8",
         "panel_soft": "#2563EB",
     },
+    {"key": "auto", "zh": "自动", "en": "Auto"},
 ]
 
 STRINGS = {
@@ -763,54 +765,7 @@ class FileListWidget(QListWidget):
         if self.count() != 0 or not self._empty_message:
             return
 
-        viewport = self.viewport()
-        rect = viewport.rect().adjusted(22, 18, -22, -18)
-        if rect.width() <= 0 or rect.height() <= 0:
-            return
-
-        card_width = min(420, rect.width())
-        card_height = min(116, rect.height())
-        card_rect = QRect(0, 0, card_width, card_height)
-        card_rect.moveCenter(rect.center())
-
-        painter = QPainter(viewport)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(ui_color("#334155"), 1, Qt.PenStyle.DashLine))
-        painter.setBrush(ui_color("#0d1620"))
-        painter.drawRoundedRect(card_rect, 14, 14)
-
-        title_rect = card_rect.adjusted(14, 22, -14, -58)
-        title_font = painter.font()
-        title_font.setPixelSize(12)
-        title_font.setBold(True)
-        painter.setFont(title_font)
-        painter.setPen(ui_color("#cbd5e1"))
-        painter.drawText(
-            title_rect,
-            int(
-                Qt.AlignmentFlag.AlignHCenter
-                | Qt.AlignmentFlag.AlignVCenter
-                | Qt.TextFlag.TextWordWrap
-            ),
-            self._empty_message,
-        )
-
-        if self._empty_hint:
-            hint_rect = card_rect.adjusted(12, 66, -12, -12)
-            hint_font = painter.font()
-            hint_font.setPixelSize(11)
-            hint_font.setBold(False)
-            painter.setFont(hint_font)
-            painter.setPen(ui_color("#64748b"))
-            painter.drawText(
-                hint_rect,
-                int(
-                    Qt.AlignmentFlag.AlignHCenter
-                    | Qt.AlignmentFlag.AlignTop
-                    | Qt.TextFlag.TextWordWrap
-                ),
-                self._empty_hint,
-            )
+        paint_empty_queue(self.viewport(), self._empty_message, self._empty_hint)
 
 
 class WatermarkImageDropButton(QPushButton):
@@ -871,22 +826,6 @@ class ElidedLabel(QLabel):
                 self.full_text, Qt.TextElideMode.ElideMiddle, width
             ),
         )
-
-
-class CleanComboBox(QComboBox):
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = ui_color("#f8fafc" if self.isEnabled() else "#94a3b8")
-        pen = QPen(color, 2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        center_x = self.width() - 15
-        center_y = self.height() // 2 + 1
-        painter.drawLine(center_x - 5, center_y - 4, center_x, center_y + 1)
-        painter.drawLine(center_x, center_y + 1, center_x + 5, center_y - 4)
 
 
 class PreviewCanvas(QLabel):
@@ -994,15 +933,16 @@ class PreviewCanvas(QLabel):
                 self._preview_pixmap.rect(),
             )
         elif self._sample_watermark is not None:
-            self._draw_sample_page(painter, page_rect, self._sample_theme)
+            theme = self._sample_theme
+            if theme["key"] == "auto":
+                theme = {
+                    "bg": ui_color("#0f1720").name(),
+                    "muted": ui_color("#334155").name(),
+                    "panel_soft": ui_color("#273244").name(),
+                }
+            self._draw_sample_page(painter, page_rect, theme)
             if self._sample_watermark.enabled:
                 self._draw_sample_watermark(painter, page_rect, self._sample_watermark)
-            painter.setPen(QColor(self._sample_theme["line"]))
-            painter.drawText(
-                page_rect.adjusted(10, 8, -10, -10),
-                Qt.AlignBottom | Qt.AlignHCenter | Qt.TextWordWrap,
-                self._message,
-            )
         else:
             painter.fillRect(page_rect, ui_color("#0b1017"))
             painter.setPen(ui_color("#64748b"))
@@ -1020,7 +960,8 @@ class PreviewCanvas(QLabel):
         painter.fillRect(page_rect, QColor(theme["bg"]))
 
         # Keep the sample neutral: the watermark itself is the content.
-        # The bottom half is reserved for the instruction, even in a narrow spread.
+        painter.setPen(QColor(theme["panel_soft"]))
+        painter.drawRect(page_rect.adjusted(0, 0, -1, -1))
         painter.setPen(Qt.PenStyle.NoPen)
         for index, key in enumerate(("muted", "panel_soft", "panel_soft")):
             painter.setBrush(QColor(theme[key]))
@@ -1605,8 +1546,11 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.help_button, 0, Qt.AlignRight | Qt.AlignVCenter)
         root.addWidget(header)
 
-        body_row = QHBoxLayout()
-        body_row.setSpacing(10)
+        workspace = QFrame()
+        workspace.setObjectName("workspace")
+        body_row = QHBoxLayout(workspace)
+        body_row.setContentsMargins(0, 0, 0, 0)
+        body_row.setSpacing(0)
         left_column = QVBoxLayout()
         left_column.setSpacing(8)
         left_column.setContentsMargins(0, 0, 0, 0)
@@ -1644,6 +1588,7 @@ class MainWindow(QMainWindow):
         queue_buttons = QHBoxLayout()
         queue_buttons.setSpacing(7)
         self.pick_button = QPushButton(self.text["pick_file"])
+        self.pick_button.setProperty("entryAction", True)
         self.pick_button.setObjectName("secondaryButton")
         self.pick_button.setMinimumHeight(control_row_height)
         self.pick_button.clicked.connect(self.choose_file)
@@ -2339,6 +2284,9 @@ class MainWindow(QMainWindow):
         self.preview_background_select.view().setObjectName("comboPopup")
         for theme in PREVIEW_BACKGROUND_THEMES:
             self.preview_background_select.addItem(theme[self.language], theme)
+        self.preview_background_select.setCurrentIndex(
+            len(PREVIEW_BACKGROUND_THEMES) - 1
+        )
         self.preview_background_select.setMinimumHeight(30)
         self.preview_background_select.setFixedWidth(114)
         self.preview_background_select.currentIndexChanged.connect(
@@ -2434,12 +2382,19 @@ class MainWindow(QMainWindow):
         self.preview_pages_layout = QVBoxLayout(self.preview_pages_widget)
         self.preview_pages_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_pages_layout.setSpacing(12)
+        self.preview_pages_layout.addStretch(1)
         self.preview_pages_layout.addWidget(
             self.preview_image_label, 0, Qt.AlignmentFlag.AlignHCenter
         )
         self.preview_pages_layout.addWidget(
             self.preview_image_label_secondary, 0, Qt.AlignmentFlag.AlignHCenter
         )
+        self.sample_caption = QLabel()
+        self.sample_caption.setObjectName("fieldLabel")
+        self.sample_caption.setTextFormat(Qt.TextFormat.PlainText)
+        self.sample_caption.setWordWrap(True)
+        self.sample_caption.setAlignment(Qt.AlignCenter)
+        self.preview_pages_layout.addWidget(self.sample_caption)
         self.preview_pages_layout.addStretch(1)
 
         self.preview_scroll_area = QScrollArea()
@@ -2518,7 +2473,7 @@ class MainWindow(QMainWindow):
         body_row.setStretch(0, 0)
         body_row.setStretch(1, 1)
         body_row.setStretch(2, 0)
-        root.addLayout(body_row, 1)
+        root.addWidget(workspace, 1)
 
         self.log_shelf = QPushButton(
             "状态与日志 · 等待开始"
@@ -4302,11 +4257,7 @@ class MainWindow(QMainWindow):
         # Page progress lives in the thumbnail strip; keeping transient status in
         # the compact toolbar squeezes the three preview actions at 960 px.
         self.preview_page_label.hide()
-        self.preview_image_label.clear_preview(
-            self.text["preview_loading"],
-            self.sample_watermark_options(),
-            self.sample_preview_theme(),
-        )
+        self._show_sample_preview(self.text["preview_loading"])
         self.preview_thread = QThread(self)
         self.preview_worker = PreviewWorker(
             request_id, selected, settings, source_key, source
@@ -4407,23 +4358,18 @@ class MainWindow(QMainWindow):
             if not self.input_paths
             else self.preview_page_label.text().strip() or self.text["preview_waiting"]
         )
-        self.preview_image_label.clear_preview(
-            message, self.sample_watermark_options(), self.sample_preview_theme()
-        )
-        show_spread = self.preview_uses_spread()
-        if show_spread:
-            self.preview_image_label_secondary.clear_preview(
-                message,
-                self.sample_watermark_options(),
-                self.sample_preview_theme(),
-            )
-        self.preview_image_label_secondary.setVisible(show_spread)
-        self.preview_thumbnail_list.show()
-        self.update_preview_geometry()
+        self._show_sample_preview(message)
 
-    def preview_uses_spread(self) -> bool:
-        selected = self.selected_path()
-        return selected is None or selected.suffix.lower() == ".pptx"
+    def _show_sample_preview(self, message: str) -> None:
+        self.sample_caption.setText(message)
+        self.sample_caption.show()
+        self.preview_actions_widget.setVisible(bool(self.input_paths))
+        self.preview_image_label.clear_preview(
+            "", self.sample_watermark_options(), self.sample_preview_theme()
+        )
+        self.preview_image_label_secondary.hide()
+        self.preview_thumbnail_list.setVisible(bool(self.input_paths))
+        self.update_preview_geometry()
 
     def clear_preview(self, message: str) -> None:
         self.cleanup_current_preview()
@@ -4433,19 +4379,7 @@ class MainWindow(QMainWindow):
         self.preview_thumbnail_list.addItem(placeholder)
         self.preview_page_label.setText(message)
         self.preview_page_label.setVisible(False)
-        self.preview_image_label.clear_preview(
-            message, self.sample_watermark_options(), self.sample_preview_theme()
-        )
-        show_spread = self.preview_uses_spread()
-        if show_spread:
-            self.preview_image_label_secondary.clear_preview(
-                message,
-                self.sample_watermark_options(),
-                self.sample_preview_theme(),
-            )
-        self.preview_image_label_secondary.setVisible(show_spread)
-        self.preview_thumbnail_list.show()
-        self.update_preview_geometry()
+        self._show_sample_preview(message)
         self.update_preview_buttons()
 
     def set_preview_mode(self, mode: str) -> None:
@@ -4551,6 +4485,8 @@ class MainWindow(QMainWindow):
         if pixmap.isNull():
             self.clear_preview(self.text["preview_empty_page"])
             return
+        self.sample_caption.hide()
+        self.preview_actions_widget.show()
         self.preview_image_label.set_preview_pixmap(pixmap)
         next_index = page_index + 1
         has_second_page = False
@@ -5138,12 +5074,19 @@ class MainWindow(QMainWindow):
         page_count = 1 if self.preview_image_label_secondary.isHidden() else 2
         if parent_width > 0 and parent_height > 0:
             page_spacing = self.preview_pages_layout.spacing() * (page_count - 1)
+            if not self.sample_caption.isHidden():
+                page_spacing += (
+                    self.sample_caption.heightForWidth(parent_width)
+                    + self.preview_pages_layout.spacing()
+                )
             page_height = max(1, (parent_height - page_spacing - 16) // page_count)
             width_for_height = int(
                 page_height * self.preview_image_label.current_aspect_ratio()
             )
             width = min(parent_width - 12, width_for_height)
         minimum_width = 300 if page_count == 1 else 220
+        if parent_width > 12:
+            minimum_width = min(minimum_width, parent_width - 12)
         width = max(minimum_width, width)
         for preview in (
             self.preview_image_label,

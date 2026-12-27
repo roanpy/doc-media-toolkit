@@ -37,7 +37,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
@@ -73,6 +72,8 @@ from pptx_tools.image_manager import ImageProject
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
+    paint_empty_queue,
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
@@ -612,54 +613,7 @@ class FileListWidget(QListWidget):
         if self.count() != 0 or not self._empty_message:
             return
 
-        viewport = self.viewport()
-        rect = viewport.rect().adjusted(22, 18, -22, -18)
-        if rect.width() <= 0 or rect.height() <= 0:
-            return
-
-        card_width = min(420, rect.width())
-        card_height = min(116, rect.height())
-        card_rect = QRect(0, 0, card_width, card_height)
-        card_rect.moveCenter(rect.center())
-
-        painter = QPainter(viewport)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(ui_color("#334155"), 1, Qt.PenStyle.DashLine))
-        painter.setBrush(ui_color("#0d1620"))
-        painter.drawRoundedRect(card_rect, 14, 14)
-
-        title_rect = card_rect.adjusted(14, 22, -14, -58)
-        title_font = painter.font()
-        title_font.setPixelSize(12)
-        title_font.setBold(True)
-        painter.setFont(title_font)
-        painter.setPen(ui_color("#cbd5e1"))
-        painter.drawText(
-            title_rect,
-            int(
-                Qt.AlignmentFlag.AlignHCenter
-                | Qt.AlignmentFlag.AlignVCenter
-                | Qt.TextFlag.TextWordWrap
-            ),
-            self._empty_message,
-        )
-
-        if self._empty_hint:
-            hint_rect = card_rect.adjusted(12, 66, -12, -12)
-            hint_font = painter.font()
-            hint_font.setPixelSize(11)
-            hint_font.setBold(False)
-            painter.setFont(hint_font)
-            painter.setPen(ui_color("#64748b"))
-            painter.drawText(
-                hint_rect,
-                int(
-                    Qt.AlignmentFlag.AlignHCenter
-                    | Qt.AlignmentFlag.AlignTop
-                    | Qt.TextFlag.TextWordWrap
-                ),
-                self._empty_hint,
-            )
+        paint_empty_queue(self.viewport(), self._empty_message, self._empty_hint)
 
 
 class ElidedLabel(QLabel):
@@ -683,22 +637,6 @@ class ElidedLabel(QLabel):
                 self.full_text, Qt.TextElideMode.ElideMiddle, width
             )
         )
-
-
-class CleanComboBox(QComboBox):
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = ui_color("#f8fafc" if self.isEnabled() else "#94a3b8")
-        pen = QPen(color, 2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        center_x = self.width() - 18
-        center_y = self.height() // 2 + 1
-        painter.drawLine(center_x - 5, center_y - 4, center_x, center_y + 1)
-        painter.drawLine(center_x, center_y + 1, center_x + 5, center_y - 4)
 
 
 class CleanDoubleSpinBox(QDoubleSpinBox):
@@ -1278,8 +1216,11 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.help_button, 0, Qt.AlignRight | Qt.AlignVCenter)
         root.addWidget(header)
 
-        body_row = QHBoxLayout()
-        body_row.setSpacing(10)
+        workspace = QFrame()
+        workspace.setObjectName("workspace")
+        body_row = QHBoxLayout(workspace)
+        body_row.setContentsMargins(0, 0, 0, 0)
+        body_row.setSpacing(0)
         self.body_layout = body_row
         left_column = QVBoxLayout()
         left_column.setSpacing(8)
@@ -1324,6 +1265,7 @@ class MainWindow(QMainWindow):
         queue_buttons.setContentsMargins(0, 0, 0, 0)
         queue_buttons.setSpacing(7)
         self.pick_button = QPushButton(self.text["pick_file"])
+        self.pick_button.setProperty("entryAction", True)
         self.pick_button.setObjectName("secondaryButton")
         self.pick_button.setMinimumHeight(control_row_height)
         self.pick_button.clicked.connect(self.choose_file)
@@ -1969,7 +1911,7 @@ class MainWindow(QMainWindow):
         self.right_pane = right_pane
         body_row.addWidget(left_pane, 0)
         body_row.addWidget(right_pane, 1)
-        root.addLayout(body_row, 1)
+        root.addWidget(workspace, 1)
 
         self.log_shelf = QPushButton(
             "状态与日志 · 等待开始"

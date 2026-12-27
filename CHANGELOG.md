@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Desktop workflows
 
+- Unify the graphite and light workspaces. Center a single watermark sample
+  with an automatic background and keep navigation out of the empty queue.
 - Toggle light or dark appearance without losing work. Simplify watermark samples,
   adapt preview controls and image filters to narrow windows, and correct Word help.
 - Keep unrelated audit results during partial rechecks. Automatic retries only

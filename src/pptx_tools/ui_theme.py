@@ -1,7 +1,7 @@
 """Shared visual contract for repeated desktop controls."""
 
-from PySide6.QtCore import QEvent, QObject
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QEvent, QObject, QRect, Qt
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from pptx_output_watermark.font_assets import resource_root
-from pptx_tools.appearance import apply_sheet, source_sheet
+from pptx_tools.appearance import apply_sheet, source_sheet, ui_color
 from pptx_tools.manager_i18n import tr
 
 UI_FONT_CANDIDATES = (
@@ -133,16 +133,101 @@ def format_user_file_size(size_bytes: int) -> str:
     return f"{size / 1024**3:.2f} GB"
 
 
+class CleanComboBox(QComboBox):
+    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = ui_color("#cbd5e1" if self.isEnabled() else "#94a3b8")
+        pen = QPen(color, 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        center_x = self.width() - 15
+        center_y = self.height() // 2 + 1
+        painter.drawLine(center_x - 4, center_y - 3, center_x, center_y + 1)
+        painter.drawLine(center_x, center_y + 1, center_x + 4, center_y - 3)
+
+
+def paint_empty_queue(viewport: QWidget, title: str, hint: str) -> None:
+    """Keep the entire file list available as one drop target."""
+    rect = viewport.rect().adjusted(10, 6, -10, -6)
+    if rect.isEmpty():
+        return
+    painter = QPainter(viewport)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    flags = Qt.AlignHCenter | Qt.TextWordWrap
+    lines = []
+    height = 0
+    for text, size, bold, color in (
+        (title, 13, True, "#cbd5e1"),
+        (hint, 11, False, "#64748b"),
+    ):
+        if not text:
+            continue
+        font = painter.font()
+        font.setPixelSize(size)
+        font.setBold(bold)
+        painter.setFont(font)
+        h = painter.boundingRect(rect, flags, text).height()
+        lines.append((font, color, text, h))
+        height += h + 6
+    icon = rect.height() >= height + 36
+    y = rect.top() + max(0, (rect.height() - height - (36 if icon else 0)) // 2)
+    if icon:
+        x = rect.center().x()
+        painter.setPen(QPen(ui_color("#64748b"), 1.6, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(x, y, x, y + 15)
+        for dx in (-1, 1):
+            painter.drawLine(x, y, x + dx * 6, y + 6)
+            painter.drawLine(x + dx * 11, y + 14, x + dx * 11, y + 21)
+        painter.drawLine(x - 11, y + 21, x + 11, y + 21)
+        y += 36
+    for font, color, text, h in lines:
+        painter.setFont(font)
+        painter.setPen(ui_color(color))
+        painter.drawText(QRect(rect.x(), y, rect.width(), h), flags, text)
+        y += h + 6
+    painter.end()
+
+
 SHARED_MAIN_QSS = """
 QMainWindow, QWidget#central {
     background: #07101a;
 }
-QFrame#headerCard, QFrame#leftCard, QFrame#sideCard,
-QFrame#detailsCard, QFrame#queueCard, QFrame#previewCard,
-QFrame#rightCard {
+QFrame#headerCard, QFrame#sideCard, QFrame#detailsCard, QFrame#workspace {
     background: #0d1926;
     border: 1px solid #294057;
     border-radius: 10px;
+}
+QFrame#workspace QFrame#leftCard, QFrame#workspace QFrame#queueCard,
+QFrame#workspace QFrame#rightCard, QFrame#workspace QFrame#previewCard {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+}
+QFrame#workspace QFrame#leftCard, QFrame#workspace QFrame#queueCard {
+    background: @sidebar;
+    border-top-left-radius: 9px;
+    border-bottom-left-radius: 9px;
+    border-right: 1px solid #273244;
+}
+QFrame#workspace QFrame#previewCard, QScrollArea#previewScrollArea,
+QScrollArea#previewScrollArea > QWidget > QWidget, QWidget#previewPages {
+    background: @canvas;
+}
+QLabel#previewArea, QListWidget#fileList, QPushButton#logShelf, QLabel#outputHint {
+    background: transparent;
+    border: 0;
+}
+QListWidget#fileList::item:selected { background: transparent; }
+QWidget#fileItem[selected="true"] {
+    background: #30251f;
+    border: 1px solid #fb923c;
+}
+QTreeWidget#resultsTree::item:selected {
+    background: #12385f;
+    color: #ffffff;
 }
 QLabel#title, QLabel#pageTitle {
     font-size: 16px;
@@ -151,9 +236,9 @@ QLabel#sectionTitle {
     font-size: 13px;
 }
 QPushButton {
-    background: #091522;
+    background: #0f1720;
     color: #dce7f3;
-    border: 1px solid #294057;
+    border: 1px solid #334155;
     border-radius: 8px;
     font-size: 13px;
     padding: 0 10px;
@@ -162,10 +247,22 @@ QPushButton:hover {
     background: #122235;
     border-color: #55718c;
 }
-QPushButton:disabled {
-    background: #32475f;
-    color: #8ba0b4;
-    border-color: #425a71;
+QPushButton[entryAction="true"]:enabled {
+    background: #12385f;
+    color: #ffffff;
+    border-color: #12385f;
+    font-weight: 600;
+}
+QPushButton[entryAction="true"]:hover:enabled {
+    background: #366ea4;
+    border-color: #366ea4;
+}
+QPushButton[entryAction="true"]:pressed:enabled { background: #30455e; }
+QPushButton[entryAction="true"]:focus { border: 2px solid #fb923c; }
+QPushButton:disabled, QPushButton#primaryButton:disabled, QPushButton#toggleButton:disabled {
+    background: #18212d;
+    color: #64748b;
+    border-color: transparent;
 }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     background: #091522;
@@ -174,6 +271,14 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     border-radius: 8px;
     font-size: 12px;
 }
+CleanComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 26px;
+    border: 0;
+    background: transparent;
+}
+CleanComboBox::down-arrow { image: none; width: 0; height: 0; }
 QHeaderView::section {
     background: #152536;
     color: #cbd5e1;
@@ -203,7 +308,9 @@ QScrollBar::add-page, QScrollBar::sub-page {
     height: 0;
 }
 QLabel#estimatePill {
-    border-radius: 9px;
+    background: transparent;
+    color: #64748b;
+    border: 0;
     padding: 2px 10px;
     font-size: 12px;
 }

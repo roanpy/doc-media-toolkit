@@ -26,7 +26,7 @@ screenshots.
 
 ## 2. Design Principles
 
-1. Keep the navy default and offer a light theme with the same restrained orange accent.
+1. Use graphite by default and offer a paper-light theme with the same restrained orange accent.
 2. Give the primary work object the most space:
    - preview for watermark export;
    - file/result list for compression;
@@ -47,30 +47,32 @@ screenshots.
 ### 3.1 Colors
 
 Use the sun/moon control in the header for an immediate switch. Store the choice
-in `ui/appearance`. Resolve these dark tokens through `pptx_tools.appearance` for
-light mode; preserve the original stylesheet for a reversible switch. Do not
-recolor media, watermark swatches or the selected sample background.
+in `ui/appearance`. Resolve the original stylesheet tokens through
+`pptx_tools.appearance` on every switch. The paired palette there is the
+source of truth. Never apply the mapping to an already resolved stylesheet,
+media pixels, watermark swatches, or a manually selected sample background.
 
-| Token | Value | Usage |
+| Role | Light | Dark |
 | --- | --- | --- |
-| `window` | `#0b1017` | Main window and dialog background |
-| `surface` | `#0f1720` | Lists, previews, and primary work surfaces |
-| `surface-raised` | `#111827` | Selected groups and raised sections |
-| `control` | `#18212d` | Buttons, fields, and secondary controls |
-| `border` | `#273244` | Normal dividers and panel boundaries |
-| `border-strong` | `#334155` | Focused or emphasized control boundaries |
-| `text-primary` | `#f8fafc` | Titles and primary values |
-| `text-secondary` | `#cbd5e1` | Body text and control values |
-| `text-muted` | `#94a3b8` | Help text, paths, and metadata |
-| `text-disabled` | `#64748b` | Disabled controls only |
-| `accent` | `#f97316` | Primary actions and active navigation |
-| `accent-hover` | `#ea580c` | Primary hover state |
-| `accent-border` | `#fb923c` | Primary focus and border |
-| `selection` | `#12385f` | Selected list rows |
-| `success` | `#22c55e` | Completed and safe states |
-| `warning` | `#f59e0b` | Review required and non-blocking warnings |
-| `danger` | `#ef4444` | Corruption and irreversible actions |
-| `info` | `#3b82f6` | Informational and active utility states |
+| Window | `#f3f5f8` | `#1b1d21` |
+| File sidebar | `#f7f8fa` | `#24262a` |
+| Preview surround | `#e4e7eb` | `#1b1d21` |
+| Workspace | `#ffffff` | `#24262a` |
+| Fields and controls | `#f1f3f5` | `#2e3136` |
+| Divider | `#d5d9de` | `#3b3e44` |
+| Primary text | `#202328` | `#f3f4f6` |
+| Secondary text | `#373c44` | `#d9dce1` |
+| Hints and metadata | `#565f6c` | `#afb5bf` |
+| Primary action | `#b54a14` | `#bc5019` |
+| Selected row with white text | `#425a74` | `#405876` |
+
+Watermark and compression share a continuous workspace with a thin queue
+divider. The full queue accepts drops; the empty prompt does not draw a
+second drop zone. Only the file row paints its selection, not the surrounding list item. Use the same chevron for the library filters.
+
+Use a slate fill for adding files and opening libraries. Reserve solid
+orange for the main processing action. Secondary buttons have a visible
+outline; disabled actions have a muted fill without an outline.
 
 Do not use orange for warnings or destructive actions. Orange identifies the
 product's primary action. Warnings use amber and destructive actions use red.
@@ -229,6 +231,9 @@ after the selected page. Portrait/A4 documents display one large page. A
 horizontal strip below shows up to five page thumbnails and scrolls for the
 remaining pages. Clicking a thumbnail starts the visible pair at that page,
 while previous/next moves by two landscape pages or one portrait page.
+Before a file is selected, center one sample sheet with the instruction
+below it. Hide the page tools and thumbnail strip. Auto follows the desktop
+theme; explicit backgrounds remain fixed. Restore page controls for files.
 Single-page media hides the strip and never shows an empty second page. The
 page counter states the visible range and total page count.
 

@@ -1117,6 +1117,39 @@ class DesktopLifecycleTest(unittest.TestCase):
                 else:
                     self.settings.setValue(key, value)
 
+    def test_desktop_theme_layers_and_readable_text(self) -> None:
+        from pptx_tools.appearance import is_light, set_appearance, themed_sheet
+
+        def luminance(color: str) -> float:
+            rgb = QColor(color).getRgbF()[:3]
+            linear = [
+                c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb
+            ]
+            return sum(v * w for v, w in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+        self.addCleanup(set_appearance, "light" if is_light() else "dark")
+        for mode in ("light", "dark"):
+            set_appearance(mode)
+            desk, sidebar, paper = themed_sheet("@canvas @sidebar #0f1720").split()
+            self.assertTrue(all(QColor(c).isValid() for c in (desk, sidebar, paper)))
+            self.assertLess(luminance(desk), luminance(paper))
+            if mode == "light":
+                self.assertLess(luminance(desk), luminance(sidebar))
+                self.assertLess(luminance(sidebar), luminance(paper))
+            for fg, bg in (
+                ("#64748b", "@canvas"),
+                ("#94a3b8", "@sidebar"),
+                ("#cbd5e1", "#091522"),
+                ("#ffab63", "#30251f"),
+                ("#ffffff", "#f97316"),
+                ("#ffffff", "#12385f"),
+            ):
+                with self.subTest(mode=mode, foreground=fg, background=bg):
+                    low, high = sorted(
+                        map(luminance, themed_sheet(f"{fg} {bg}").split())
+                    )
+                    self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
+
     def test_appearance_switch_preserves_queue_controls_and_preview(self) -> None:
         from pptx_tools.appearance import set_appearance
 
@@ -1134,6 +1167,27 @@ class DesktopLifecycleTest(unittest.TestCase):
         watermark, compression, video, images = [
             tool.window for tool in window.embedded_tools
         ]
+        for entry in (
+            watermark.pick_button,
+            compression.pick_button,
+            video.open_project_button,
+            images.open_project_button,
+        ):
+            self.assertTrue(entry.property("entryAction"))
+            self.assertTrue(entry.isEnabled())
+        self.assertFalse(watermark.remove_button.isEnabled())
+        self.assertFalse(compression.remove_button.isEnabled())
+        self.assertEqual(watermark.sample_preview_theme()["key"], "auto")
+        self.assertTrue(watermark.preview_actions_widget.isHidden())
+        self.assertTrue(watermark.sample_caption.isVisible())
+        self.assertTrue(watermark.preview_image_label_secondary.isHidden())
+        self.assertEqual(
+            watermark.left_pane.geometry().right() + 1, watermark.center_pane.x()
+        )
+        self.assertEqual(
+            watermark.center_pane.geometry().right() + 1, watermark.right_pane.x()
+        )
+        self.assertEqual(compression.body_layout.spacing(), 0)
         watermark.watermark_text_input.setText("retain")
         watermark.preview_background_select.setCurrentIndex(1)
         original = [tool.widget.styleSheet() for tool in window.embedded_tools]
@@ -1141,10 +1195,14 @@ class DesktopLifecycleTest(unittest.TestCase):
             source = Path(tmp) / "sample.pptx"
             source.touch()
             compression.set_files([source])
+            watermark.input_paths = [source]
+            watermark.clear_preview(watermark.text["preview_loading"])
+            self.assertTrue(watermark.preview_actions_widget.isVisible())
             for _ in range(2):
                 window.theme_button.click()
                 QApplication.processEvents()
                 self.assertEqual(toolkit_settings().value("ui/appearance"), "light")
+                self.assertEqual(watermark.sample_preview_theme()["key"], "white")
                 for tool, dark in zip(window.embedded_tools, original):
                     self.assertNotEqual(tool.widget.styleSheet(), dark)
                 self.assertEqual(
@@ -1683,7 +1741,8 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(window.preview_thumbnail_list.count(), 1)
         window.input_paths.clear()
         window.clear_preview(window.text["preview_waiting"])
-        self.assertFalse(window.preview_image_label_secondary.isHidden())
+        self.assertTrue(window.preview_image_label_secondary.isHidden())
+        self.assertTrue(window.preview_thumbnail_list.isHidden())
         window.resize(960, 652)
         window.show()
         QApplication.processEvents()

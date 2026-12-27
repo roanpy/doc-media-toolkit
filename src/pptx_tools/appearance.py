@@ -10,33 +10,39 @@ from pptx_output_watermark.font_assets import resource_root
 
 # The existing Qt sheets use literal dark tokens. Resolve them at application
 # time from the original sheet, never from the result of a previous switch.
-_LIGHT = {
-    token: light
-    for light, tokens in {
-        "#f3f5f8": "07101a 0b1017 090f16 0b111a 06090e 0e1622",
-        "#ffffff": "0f1720 0d1926 091522 111827 121a24 0b1723 09131f 0d1620 0d1520 111b28",
-        "#f7f9fb": "18212d 17202c 131f2d 111a24 151c27",
-        "#edf1f5": "152536 152235 1e293b 1d2939 1d3043 16283a",
-        "#e5ebf2": "122235 202b39 243244 162536 233446 14273a 233c50",
-        "#d2dae3": "273244 294057 27364a 26394d 32475f 425a71",
-        "#bac5d1": "334155 35506a 36516a 3b4a5f",
-        "#8495a8": "475569 55718c 3d566e 537795",
-        "#182433": "f8fafc f1f5f9 edf6ff",
-        "#304257": "cbd5e1 dce7f3 dbe4f0 c6d3e2 e2e8f0 b8c4d4 b1c1d2 dbeafe",
-        "#536579": "94a3b8 8fa4ba 8fa2b8 71849a 63778d 64748b 58748e 8ba0b4",
-        "#aa430c": "f97316 fb923c ff720d ffab63 fed7aa",
-        "#893508": "ea580c",
-        "#fff1e5": "30251f 7c2d12",
-        "#f0c5a6": "654632",
-        "#235989": "12385f 193047",
-        "#1463a1": "75baff 38bdf8",
-        "#14663e": "4ade80 22c55e",
-        "#af2637": "fca5a5 f87171 fb7185 ef4444",
-        "#865409": "fbbf24 facc15",
-    }.items()
-    for token in tokens.split()
-}
-_COLOR = re.compile(r"#([0-9a-fA-F]{6})\b")
+_TONES = (
+    # Day, night, original tokens. Keep the same hierarchy in both modes.
+    ("#f7f8fa", "#24262a", "sidebar"),
+    ("#e4e7eb", "#1b1d21", "canvas"),
+    ("#f3f5f8", "#1b1d21", "07101a 0b1017 090f16 0b111a 06090e 0e1622"),
+    (
+        "#ffffff",
+        "#24262a",
+        "0f1720 0d1926 111827 121a24 0b1723 09131f 0d1620 0d1520",
+    ),
+    ("#f1f3f5", "#2e3136", "091522 111b28 18212d 17202c 131f2d 111a24 151c27"),
+    ("#eef0f3", "#303339", "152536 152235 1e293b 1d2939 1d3043 16283a"),
+    ("#e6e9ee", "#3a3d43", "122235 202b39 243244 162536 233446 14273a 233c50"),
+    ("#d5d9de", "#3b3e44", "273244 294057 27364a 26394d 32475f 425a71"),
+    ("#cdd1d8", "#4b5058", "334155 35506a 36516a 3b4a5f"),
+    ("#858b96", "#8e95a0", "475569 55718c 3d566e 537795"),
+    ("#202328", "#f3f4f6", "f8fafc f1f5f9 edf6ff"),
+    ("#373c44", "#d9dce1", "cbd5e1 dce7f3 dbe4f0 c6d3e2 e2e8f0 b8c4d4 b1c1d2 dbeafe"),
+    ("#565f6c", "#afb5bf", "94a3b8 8fa4ba 8fa2b8 71849a 63778d 64748b 58748e 8ba0b4"),
+    ("#b54a14", "#bc5019", "f97316 ff720d"),
+    ("#963b0b", "#ffab72", "fb923c ffab63 fed7aa"),
+    ("#993d0f", "#a44312", "ea580c"),
+    ("#ffeadb", "#493329", "30251f 7c2d12"),
+    ("#e0b497", "#885b43", "654632"),
+    ("#425a74", "#405876", "12385f 193047"),
+    ("#366ea4", "#94bce5", "75baff 38bdf8"),
+    ("#14663e", "#74d5a0", "4ade80 22c55e"),
+    ("#af2637", "#ff918d", "fca5a5 f87171 fb7185 ef4444"),
+    ("#865409", "#efbf66", "fbbf24 facc15"),
+)
+_LIGHT = {token: day for day, _, tokens in _TONES for token in tokens.split()}
+_DARK = {token: night for _, night, tokens in _TONES for token in tokens.split()}
+_COLOR = re.compile(r"(?:#([0-9a-fA-F]{6})|@(sidebar|canvas))\b")
 
 
 def is_light() -> bool:
@@ -44,16 +50,15 @@ def is_light() -> bool:
 
 
 def ui_color(value: str) -> QColor:
-    return QColor(_LIGHT.get(value[1:], value) if is_light() else value)
+    return QColor((_LIGHT if is_light() else _DARK).get(value[1:].lower(), value))
 
 
 def themed_sheet(source: str) -> str:
-    if not is_light():
-        return source
-    source = source.replace("rgba(15, 23, 32, 0.62)", "#ffffff").replace(
+    colors = _LIGHT if is_light() else _DARK
+    source = source.replace("rgba(15, 23, 32, 0.62)", "#0f1720").replace(
         "rgba(59, 74, 95, 0.88)", "#334155"
     )
-    return _COLOR.sub(lambda m: _LIGHT.get(m[1].lower(), m[0]), source)
+    return _COLOR.sub(lambda m: colors.get((m[1] or m[2]).lower(), m[0]), source)
 
 
 def apply_sheet(widget: QWidget, source: str) -> None:
@@ -67,7 +72,7 @@ def source_sheet(widget: QWidget) -> str:
 
 def navigation_icon(name: str) -> QIcon:
     icon = QIcon(str(resource_root() / "assets" / "icons" / f"{name}.svg"))
-    if not is_light() or icon.isNull():
+    if icon.isNull():
         return icon
     pixmap = icon.pixmap(72, 72)
     painter = QPainter(pixmap)

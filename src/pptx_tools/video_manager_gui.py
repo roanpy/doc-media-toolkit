@@ -70,6 +70,7 @@ from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
@@ -1654,6 +1655,7 @@ class MainWindow(QMainWindow):
         self.new_project_button = QPushButton(tr("新建视频库"))
         self.new_project_button.clicked.connect(self.choose_new_project)
         self.open_project_button = QPushButton(tr("切换 / 打开视频库"))
+        self.open_project_button.setProperty("entryAction", True)
         self.open_project_button.setFixedHeight(32)
         self.open_project_button.setToolTip(
             tr("每个目录都是独立视频库；可按客户、主题或项目建立多个库。")
@@ -1808,7 +1810,7 @@ class MainWindow(QMainWindow):
         quality_label.setObjectName("fieldLabel")
         action_row.addWidget(quality_label)
 
-        self.source_quality_combo = QComboBox()
+        self.source_quality_combo = CleanComboBox()
         self.source_quality_combo.addItem(tr("兼容 MP4（最高 1080p）"), "1080p")
         self.source_quality_combo.addItem(tr("兼容 MP4（保留分辨率）"), "mp4")
         self.source_quality_combo.addItem(tr("保留原片"), "original")
@@ -2160,7 +2162,7 @@ class MainWindow(QMainWindow):
         self.library_filter_input.setMaximumWidth(320)
         self.library_filter_input.textChanged.connect(self._apply_library_filter)
         filter_row.addWidget(self.library_filter_input)
-        self.attention_filter_combo = QComboBox()
+        self.attention_filter_combo = CleanComboBox()
         self.attention_filter_combo.addItem(tr("全部视频"), "all")
         self.attention_filter_combo.addItem(tr("待核对"), "review")
         self.attention_filter_combo.addItem(tr("无 PPTX 关联"), "unlinked")

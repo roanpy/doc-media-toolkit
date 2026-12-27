@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QButtonGroup,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -37,6 +36,7 @@ from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
+    CleanComboBox,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
@@ -450,6 +450,7 @@ class MainWindow(QMainWindow):
         self.new_project_button.setFixedHeight(32)
         self.new_project_button.clicked.connect(self.choose_create_project)
         self.open_project_button = QPushButton(tr("切换 / 打开图片库"))
+        self.open_project_button.setProperty("entryAction", True)
         self.open_project_button.setFixedHeight(32)
         self.open_project_button.clicked.connect(self.choose_open_project)
         project_layout.addWidget(self.new_project_button)
@@ -553,7 +554,7 @@ class MainWindow(QMainWindow):
         self.library_filter_input.textChanged.connect(self.refresh_views)
         filter_row.addWidget(QLabel(tr("查找")))
         filter_row.addWidget(self.library_filter_input)
-        self.health_filter_combo = QComboBox()
+        self.health_filter_combo = CleanComboBox()
         for key in HEALTH_FILTER_TITLES:
             self.health_filter_combo.addItem(_health_filter_title(key), key)
         self.health_filter_combo.setToolTip(

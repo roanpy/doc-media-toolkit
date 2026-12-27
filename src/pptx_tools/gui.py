@@ -21,7 +21,6 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
-    QPixmap,
     QShortcut,
     QTextDocument,
 )
@@ -1536,21 +1535,6 @@ class MainWindow(QMainWindow):
         title_stack.addWidget(self.header_subtitle)
         title_stack.addStretch(1)
 
-        self.header_icon = QLabel(self.header_card)
-        self.header_icon.setObjectName("shellAppIcon")
-        self.header_icon.setFixedSize(34, 34)
-        self.header_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        header_icon_path = resource_path("assets", "app_icon_v2.png")
-        if header_icon_path.exists():
-            self.header_icon.setPixmap(
-                QPixmap(str(header_icon_path)).scaled(
-                    32,
-                    32,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
-
         self.switch_host = QWidget(self.header_card)
         self.switch_host.setFixedSize(
             ToolSwitch.SEGMENT_WIDTH * 4,
@@ -1571,6 +1555,7 @@ class MainWindow(QMainWindow):
         self.theme_button = QPushButton()
         self.theme_button.setObjectName("shellThemeButton")
         self.theme_button.setIconSize(QSize(22, 22))
+        self.theme_button.setFocusPolicy(Qt.TabFocus)
         self.theme_button.setFixedSize(40, 40)
         self.theme_button.setCursor(Qt.PointingHandCursor)
         self.theme_button.clicked.connect(self.toggle_appearance)
@@ -1610,13 +1595,13 @@ class MainWindow(QMainWindow):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
         )
 
-        header_layout.addWidget(self.header_icon, 0, Qt.AlignmentFlag.AlignVCenter)
         header_layout.addWidget(title_stack_widget, 1)
         header_layout.addWidget(self.switch_host, 0, Qt.AlignmentFlag.AlignRight)
         header_layout.addWidget(right_slot, 0)
         root.addWidget(self.header_card)
         root.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
+        central.setFocus(Qt.OtherFocusReason)
 
         self.add_tool_tab(self.text["watermark_tab"], self.create_watermark_window)
         self.add_tool_tab(self.text["video_tab"], self.create_video_window)
@@ -1989,7 +1974,7 @@ class MainWindow(QMainWindow):
             QPushButton#toolSwitchButton:checked {
                 color: #ffab63;
                 background: #30251f;
-                border-color: #654632;
+                border-color: transparent;
             }
             QPushButton#toolSwitchButton:pressed { background: #233446; }
             QPushButton#toolSwitchButton:focus, QPushButton#shellHelpButton:focus,
