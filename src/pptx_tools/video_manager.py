@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import uuid
@@ -57,6 +58,8 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".wmv", ".avi", ".mkv", ".webm"}
 
 def _is_absolute_stored_path(value: str) -> bool:
     """Recognize native and foreign-platform absolute paths."""
+    if not value.startswith(("~", "/", "\\")) and ":" not in value:
+        return False
     return (
         Path(value).expanduser().is_absolute()
         or PurePosixPath(value).is_absolute()
@@ -1118,12 +1121,14 @@ class VideoProject:
         ):
             raise ValueError("Video project families/decks must be lists")
 
+        project_root = path.parent.resolve()
+
         def validate_stored_path(value: str, label: str) -> None:
             stored = Path(value).expanduser()
             if _is_absolute_stored_path(value):
                 return
             try:
-                (path.parent / stored).resolve().relative_to(path.parent.resolve())
+                (path.parent / stored).resolve().relative_to(project_root)
             except ValueError:
                 raise ValueError(
                     f"{label} escapes the video project directory"
@@ -1292,22 +1297,28 @@ class VideoProject:
         for deck in self.decks():
             deck.setdefault("optimized_outputs", [])
             deck.setdefault("source_aliases", [])
-            source = self.deck_source_path(deck)
-            if source.is_file():
-                deck.setdefault("source_size_bytes", source.stat().st_size)
-                deck.setdefault("source_mtime_ns", source.stat().st_mtime_ns)
+            if "source_size_bytes" not in deck or "source_mtime_ns" not in deck:
+                source = self.deck_source_path(deck)
+                if source.is_file():
+                    info = source.stat()
+                    deck.setdefault("source_size_bytes", info.st_size)
+                    deck.setdefault("source_mtime_ns", info.st_mtime_ns)
             for kind, key in (
                 ("lightweight", "detached_outputs"),
                 ("restored", "restored_outputs"),
                 ("optimized", "optimized_outputs"),
             ):
                 for record in deck.setdefault(key, []):
-                    record.setdefault("id", str(uuid.uuid4()))
+                    if "id" not in record:
+                        record["id"] = str(uuid.uuid4())
                     record.setdefault("kind", kind)
+                    if "size_bytes" in record and "mtime_ns" in record:
+                        continue
                     path = self.resolve_path(record["path"])
                     if path.is_file():
-                        record.setdefault("size_bytes", path.stat().st_size)
-                        record.setdefault("mtime_ns", path.stat().st_mtime_ns)
+                        info = path.stat()
+                        record.setdefault("size_bytes", info.st_size)
+                        record.setdefault("mtime_ns", info.st_mtime_ns)
 
     @classmethod
     def create(cls, root: Path, name: str | None = None) -> VideoProject:
@@ -5650,11 +5661,15 @@ class VideoProject:
 
     def status(self, variant: dict[str, Any]) -> str:
         path = self.variant_path(variant)
-        if not path.is_file():
+        try:
+            info = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
             return "missing"
-        if path.stat().st_size != variant["size_bytes"]:
+        if not stat.S_ISREG(info.st_mode):
+            return "missing"
+        if info.st_size != variant["size_bytes"]:
             return "modified"
-        if variant.get("mtime_ns") and path.stat().st_mtime_ns != variant["mtime_ns"]:
+        if variant.get("mtime_ns") and info.st_mtime_ns != variant["mtime_ns"]:
             return "metadata_drift"
         return "available"
 

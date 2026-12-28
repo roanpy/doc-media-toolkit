@@ -12,29 +12,29 @@ from pptx_output_watermark.font_assets import resource_root
 # time from the original sheet, never from the result of a previous switch.
 _TONES = (
     # Day, night, original tokens. Keep the same hierarchy in both modes.
-    ("#f7f8fa", "#24262a", "sidebar"),
-    ("#e4e7eb", "#1b1d21", "canvas"),
-    ("#f3f5f8", "#1b1d21", "07101a 0b1017 090f16 0b111a 06090e 0e1622"),
+    ("#e6edf5", "#152b40", "sidebar"),
+    ("#cbd6e3", "#050f1b", "canvas"),
+    ("#d7e0eb", "#081522", "07101a 0b1017 090f16 0b111a 06090e 0e1622"),
     (
-        "#ffffff",
-        "#24262a",
+        "#f9fbfe",
+        "#102234",
         "0f1720 0d1926 111827 121a24 0b1723 09131f 0d1620 0d1520",
     ),
-    ("#f1f3f5", "#2e3136", "091522 111b28 18212d 17202c 131f2d 111a24 151c27"),
-    ("#eef0f3", "#303339", "152536 152235 1e293b 1d2939 1d3043 16283a"),
-    ("#e6e9ee", "#3a3d43", "122235 202b39 243244 162536 233446 14273a 233c50"),
-    ("#d5d9de", "#3b3e44", "273244 294057 27364a 26394d 32475f 425a71"),
-    ("#cdd1d8", "#4b5058", "334155 35506a 36516a 3b4a5f"),
+    ("#edf2f8", "#1a344c", "091522 111b28 18212d 17202c 131f2d 111a24 151c27"),
+    ("#c8d6e6", "#254561", "152536 152235 1e293b 1d2939 1d3043 16283a"),
+    ("#d3e1f1", "#2a4d6a", "122235 202b39 243244 162536 233446 14273a 233c50"),
+    ("#aebfd2", "#304e66", "273244 294057 27364a 26394d 32475f 425a71"),
+    ("#97acc2", "#42647e", "334155 35506a 36516a 3b4a5f"),
     ("#858b96", "#8e95a0", "475569 55718c 3d566e 537795"),
     ("#202328", "#f3f4f6", "f8fafc f1f5f9 edf6ff"),
     ("#373c44", "#d9dce1", "cbd5e1 dce7f3 dbe4f0 c6d3e2 e2e8f0 b8c4d4 b1c1d2 dbeafe"),
-    ("#565f6c", "#afb5bf", "94a3b8 8fa4ba 8fa2b8 71849a 63778d 64748b 58748e 8ba0b4"),
-    ("#b54a14", "#bc5019", "f97316 ff720d"),
+    ("#425369", "#b3c9dd", "94a3b8 8fa4ba 8fa2b8 71849a 63778d 64748b 58748e 8ba0b4"),
+    ("#bc4800", "#c24a00", "f97316 ff720d"),
     ("#963b0b", "#ffab72", "fb923c ffab63 fed7aa"),
     ("#993d0f", "#a44312", "ea580c"),
     ("#ffeadb", "#493329", "30251f 7c2d12"),
     ("#e0b497", "#885b43", "654632"),
-    ("#425a74", "#405876", "12385f 193047"),
+    ("#205883", "#1b618e", "12385f 193047"),
     ("#366ea4", "#94bce5", "75baff 38bdf8"),
     ("#14663e", "#74d5a0", "4ade80 22c55e"),
     ("#af2637", "#ff918d", "fca5a5 f87171 fb7185 ef4444"),
@@ -79,7 +79,13 @@ def navigation_icon(name: str) -> QIcon:
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
     painter.fillRect(pixmap.rect(), ui_color("#cbd5e1"))
     painter.end()
-    return QIcon(pixmap)
+    result = QIcon(pixmap)
+    painter = QPainter(pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(pixmap.rect(), QColor("white"))
+    painter.end()
+    result.addPixmap(pixmap, QIcon.Mode.Normal, QIcon.State.On)
+    return result
 
 
 def set_appearance(mode: str) -> None:

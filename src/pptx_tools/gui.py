@@ -2033,11 +2033,11 @@ class MainWindow(QMainWindow):
                 color: #f8fafc;
             }
             QPushButton#toolSwitchButton:checked {
-                color: #ffab63;
-                background: #30251f;
+                color: #ffffff;
+                background: #f97316;
                 border-color: transparent;
             }
-            QPushButton#toolSwitchButton:pressed { background: #233446; }
+            QPushButton#toolSwitchButton:pressed { background: #ea580c; color: white; }
             QPushButton#toolSwitchButton:focus, QPushButton#shellHelpButton:focus,
             QPushButton#shellThemeButton:focus, QPushButton#shellSettingsButton:focus {
                 border: 2px solid #75baff;

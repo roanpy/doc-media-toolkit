@@ -17,7 +17,7 @@ MEDIA_MANAGER_STYLESHEET = (
 QMainWindow, QDialog, QMenu { background: #0b1017; }
 QWidget { color: #cbd5e1; font-size: 12px; }
 QFrame#headerCard { background: #111827; border: 1px solid #334155; border-radius: 10px; }
-QFrame#projectBar { background: #0f1720; border: 1px solid #273244; border-radius: 8px; }
+QFrame#projectBar { background: @sidebar; border: 1px solid #273244; border-radius: 8px; }
 QFrame#headerCard QLabel, QLabel#pageSubtitle, QLabel#projectPath { background: transparent; }
 QLabel#pageTitle { color: #f8fafc; font-size: 17px; font-weight: 600; }
 QLabel#pageSubtitle { color: #94a3b8; font-size: 11px; }
@@ -58,7 +58,7 @@ QDialog QDialogButtonBox QPushButton {
 QPushButton#dangerAction { background: #7f1d1d; border-color: #ef4444; color: white; }
 QPushButton#dangerAction:hover { background: #991b1b; }
 QPushButton#dangerAction:disabled { background: #111827; border-color: #27364a; color: #64748b; }
-QGroupBox { background: #0f1720; border: 1px solid #273244; border-radius: 8px; margin-top: 10px; padding-top: 8px; font-weight: 600; }
+QGroupBox { background: @sidebar; border: 1px solid #273244; border-radius: 8px; margin-top: 10px; padding-top: 8px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #f8fafc; font-size: 14px; }
 QTreeWidget, QPlainTextEdit, QComboBox, QLineEdit { background: #0f1720; border: 1px solid #334155; border-radius: 6px; padding: 4px; font-size: 12px; }
 QTreeWidget:focus, QPlainTextEdit:focus, QComboBox:focus, QLineEdit:focus, QPushButton:focus { border: 1px solid #fb923c; }
@@ -149,6 +149,19 @@ QHeaderView::section, QPlainTextEdit#operationLog { font-size: 11px; }
 """
     + SHARED_MAIN_QSS
     + SHARED_DIALOG_QSS
+    + """
+QFrame#projectBar QPushButton[entryAction="true"]:enabled {
+    background: #f97316; border-color: #f97316; color: white;
+}
+QFrame#projectBar QPushButton[entryAction="true"]:hover:enabled { background: #ea580c; }
+QFrame#projectBar QPushButton[entryAction="true"]:focus { border: 2px solid #75baff; }
+QTreeWidget::item:hover:!selected { background: #243244; }
+QTreeWidget#videoLibraryTree::item { border-bottom: 1px solid #273244; padding: 2px 4px; }
+QTreeWidget#videoLibraryTree QHeaderView::section {
+    border-right: 1px solid #334155; border-bottom: 1px solid #334155; padding: 8px 5px;
+}
+QTreeWidget#videoLibraryTree::item:selected { background: #12385f; color: white; }
+"""
 )
 
 

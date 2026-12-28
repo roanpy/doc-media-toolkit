@@ -1579,6 +1579,14 @@ class LibraryHealthDialog(QDialog):
         self.window.append_log(f"{tr('已保存视频库体检报告：')}{target}")
 
 
+class VideoLibraryTree(QTreeWidget):
+    def drawRow(self, painter, option, index):  # noqa: N802
+        # Group by family, not row parity: a family can have several versions.
+        if not index.parent().isValid():
+            painter.fillRect(option.rect, ui_color("#131f2d"))
+        super().drawRow(painter, option, index)
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         app = QApplication.instance()
@@ -1914,7 +1922,9 @@ class MainWindow(QMainWindow):
         self.library_empty.setObjectName("emptyState")
         self.library_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.library_empty.setWordWrap(True)
-        self.video_tree = QTreeWidget()
+        self.video_tree = VideoLibraryTree()
+        self.video_tree.setObjectName("videoLibraryTree")
+        self.video_tree.setIndentation(24)
         self.video_tree.setHeaderLabels(
             [
                 tr("视频族 / 版本"),
@@ -1933,6 +1943,7 @@ class MainWindow(QMainWindow):
         self.video_tree.setColumnWidth(4, 80)
         self.video_tree.setColumnWidth(5, 190)
         self.video_tree.setAlternatingRowColors(False)
+        self.video_tree.setUniformRowHeights(True)
         self.video_tree.setAcceptDrops(True)
         self.video_tree.installEventFilter(self)
         self.video_tree_viewport = self.video_tree.viewport()
@@ -2695,18 +2706,25 @@ class MainWindow(QMainWindow):
                 str(family_item.data(0, REVIEW_TAGS_ROLE) or "").split(",")
             )
             review_matches = review_filter == "all" or review_filter in review_tags
-            family_text = " ".join(
-                family_item.text(column)
-                for column in range(self.video_tree.columnCount())
-            ).casefold()
+            family_text = (
+                query
+                and " ".join(
+                    family_item.text(column)
+                    for column in range(self.video_tree.columnCount())
+                ).casefold()
+            )
             family_matches = review_matches and (not query or query in family_text)
             child_matches = False
             for child_index in range(family_item.childCount()):
                 child = family_item.child(child_index)
-                child_text = " ".join(
-                    child.text(column)
-                    for column in range(self.video_tree.columnCount())
-                ).casefold()
+                child_text = (
+                    query
+                    and not family_matches
+                    and " ".join(
+                        child.text(column)
+                        for column in range(self.video_tree.columnCount())
+                    ).casefold()
+                )
                 matches = review_matches and (
                     family_matches or not query or query in child_text
                 )
@@ -3220,6 +3238,7 @@ class MainWindow(QMainWindow):
         return family, None
 
     def refresh_views(self) -> None:
+        self._displayed_drift_count = 0
         self.video_tree.clear()
         if self.project is None:
             self.pending_button.setText(tr("待清理 (0)"))
@@ -3260,6 +3279,8 @@ class MainWindow(QMainWindow):
             for variant in family["variants"]:
                 status = self.project.status(variant)
                 variant_statuses[variant["id"]] = status
+                if status == "metadata_drift":
+                    self._displayed_drift_count += 1
                 if status in {"missing", "modified"} or variant.get("probe_error"):
                     tags.add("abnormal")
                 elif status == "metadata_drift":
@@ -3286,6 +3307,7 @@ class MainWindow(QMainWindow):
             multi_count,
             abnormal_count,
         )
+        rows = []
         for family in self._sorted_families():
             source = self.project.source_variant(family)
             source_id = source["id"]
@@ -3315,7 +3337,7 @@ class MainWindow(QMainWindow):
                 REVIEW_TAGS_ROLE,
                 ",".join(sorted(review_tags_by_family[family["id"]])),
             )
-            self.video_tree.addTopLevelItem(family_item)
+            rows.append(family_item)
             variants = sorted(
                 family["variants"],
                 key=lambda variant: (
@@ -3367,9 +3389,9 @@ class MainWindow(QMainWindow):
                         + "\n".join(str(path) for path in origins),
                     )
                 family_item.addChild(child)
-            family_item.setExpanded(True)
+        self.video_tree.addTopLevelItems(rows)
+        self.video_tree.expandAll()
         self._apply_library_filter()
-        self._update_action_states()
 
     def archive_pptx_videos(self) -> None:
         if not self.require_project():
@@ -4434,7 +4456,9 @@ class MainWindow(QMainWindow):
         )
 
     def _offer_refresh_modified_variants(self) -> None:
-        count = self._modified_variant_count()
+        # Both callers have just refreshed the tree. Reuse this snapshot only
+        # for the prompt; the verification action still checks current files.
+        count = self._displayed_drift_count
         if count == 0:
             return
         answer = _exec_centered_message(
