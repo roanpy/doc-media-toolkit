@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from link_fixture import create_broken_link, fixture_directory
 
@@ -285,21 +286,40 @@ class OpenSourceReadinessTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            fixture_dir = root / "dmt-test-disposable-links"
+            fixture_dir = (root / "dmt-test-disposable-links").resolve()
             fixture_dir.mkdir()
             staged = fixture_dir / "sample_watermarked.png"
-            staged.symlink_to("absent.png")
             destination = root / "sample_watermarked.png"
+            renamed = []
+
+            def is_symlink(path):
+                return path == staged or (path == destination and bool(renamed))
+
+            def rename(path, target):
+                self.assertEqual(path, staged)
+                self.assertEqual(target, destination)
+                renamed.append((path, target))
+
+            def readlink(path):
+                self.assertEqual(path, staged)
+                return "absent.png"
+
             with (
                 patch("link_fixture.tempfile.gettempdir", return_value=temp_dir),
                 patch.object(Path, "symlink_to", new=deny_symlink),
+                patch.object(Path, "is_symlink", new=is_symlink),
+                patch.object(Path, "is_dir", new=lambda path: path == fixture_dir),
+                patch.object(Path, "exists", new=lambda _path: False),
+                patch.object(Path, "rename", new=rename),
+                patch(
+                    "link_fixture.os",
+                    new=SimpleNamespace(environ=os.environ, readlink=readlink),
+                ),
                 patch.dict(os.environ, {"DMT_TEST_DISPOSABLE_LINKS": "1"}),
             ):
-                self.assertEqual(fixture_directory(), fixture_dir.resolve())
+                self.assertEqual(fixture_directory(), fixture_dir)
                 create_broken_link(destination, "absent.png")
-            self.assertTrue(destination.is_symlink())
-            self.assertEqual(os.readlink(destination), "absent.png")
-            self.assertFalse(staged.exists() or staged.is_symlink())
+            self.assertEqual(renamed, [(staged, destination)])
 
     def test_link_fallback_requires_explicit_opt_in(self) -> None:
         def deny_symlink(_path, _target):
@@ -311,15 +331,51 @@ class OpenSourceReadinessTest(unittest.TestCase):
             root = Path(temp_dir)
             unrelated = root / "unrelated"
             unrelated.mkdir()
-            (unrelated / "sample_watermarked.png").symlink_to("absent.png")
             destination = root / "sample_watermarked.png"
             with (
                 patch.object(Path, "symlink_to", new=deny_symlink),
                 patch.dict(os.environ, {"DMT_TEST_DISPOSABLE_LINKS": str(unrelated)}),
+                patch("link_fixture.fixture_directory") as fixture_directory,
+                self.assertRaises(OSError) as raised,
+            ):
+                create_broken_link(destination, "absent.png")
+            self.assertEqual(getattr(raised.exception, "winerror", None), 1314)
+            fixture_directory.assert_not_called()
+
+    def test_link_fallback_rejects_redirected_fixture_directory(self) -> None:
+        def deny_symlink(_path, _target):
+            error = OSError("symlink privilege unavailable")
+            error.winerror = 1314
+            raise error
+
+        original_resolve = Path.resolve
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            fixture_dir = (root / "dmt-test-disposable-links").resolve()
+            fixture_dir.mkdir()
+            redirected = (root / "elsewhere").resolve()
+            redirected.mkdir()
+
+            def fake_resolve(path, *args, **kwargs):
+                if path == fixture_dir:
+                    return redirected
+                return original_resolve(path, *args, **kwargs)
+
+            destination = root / "sample_watermarked.png"
+            readlink = Mock()
+            with (
+                patch("link_fixture.tempfile.gettempdir", return_value=temp_dir),
+                patch.object(Path, "symlink_to", new=deny_symlink),
+                patch.object(Path, "resolve", new=fake_resolve),
+                patch(
+                    "link_fixture.os",
+                    new=SimpleNamespace(environ=os.environ, readlink=readlink),
+                ),
+                patch.dict(os.environ, {"DMT_TEST_DISPOSABLE_LINKS": "1"}),
                 self.assertRaises(OSError),
             ):
                 create_broken_link(destination, "absent.png")
-            self.assertFalse(destination.exists() or destination.is_symlink())
+            readlink.assert_not_called()
 
     def test_source_distribution_includes_document_fixtures(self) -> None:
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")

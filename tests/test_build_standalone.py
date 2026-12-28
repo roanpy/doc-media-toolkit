@@ -90,6 +90,107 @@ class StandaloneBuildTests(unittest.TestCase):
                     find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"]), []
                 )
 
+    def test_ffmpeg_license_lookup_rejects_mixed_distributions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            first = root / "first"
+            second = root / "second"
+            for runtime in (first, second):
+                (runtime / "bin").mkdir(parents=True)
+                (runtime / "LICENSE").write_text("runtime license", encoding="utf-8")
+            binaries = [first / "bin" / "ffmpeg", second / "bin" / "ffprobe"]
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(first)}):
+                self.assertEqual(find_ffmpeg_license_files(binaries), [])
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(second)}):
+                self.assertEqual(find_ffmpeg_license_files(binaries), [])
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""}):
+                self.assertEqual(find_ffmpeg_license_files(binaries), [])
+                (second / "LICENSE").unlink()
+                self.assertEqual(find_ffmpeg_license_files(binaries), [])
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(first)}):
+                self.assertEqual(find_ffmpeg_license_files(binaries), [])
+
+    def test_ffmpeg_license_override_rejects_redirected_license_directory(self) -> None:
+        original_resolve = Path.resolve
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            runtime = root / "runtime"
+            (runtime / "bin").mkdir(parents=True)
+            licenses = runtime / "licenses"
+            licenses.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "LICENSE").write_text("outside", encoding="utf-8")
+            canonical_licenses = licenses.resolve()
+            canonical_outside = outside.resolve()
+
+            def redirect_licenses(path, *args, **kwargs):
+                if path == canonical_licenses:
+                    return canonical_outside
+                return original_resolve(path, *args, **kwargs)
+
+            with (
+                patch.object(Path, "resolve", new=redirect_licenses),
+                patch.dict(
+                    os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(licenses)}
+                ),
+            ):
+                self.assertEqual(
+                    find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"]), []
+                )
+
+    def test_ffmpeg_license_scan_ignores_redirected_license_file(self) -> None:
+        original_resolve = Path.resolve
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            runtime = root / "runtime"
+            bindir = runtime / "bin"
+            bindir.mkdir(parents=True)
+            candidate = bindir / "LICENSE"
+            candidate.write_text("looks local", encoding="utf-8")
+            outside = root / "outside"
+            outside.mkdir()
+            external = outside / "LICENSE"
+            external.write_text("external", encoding="utf-8")
+            canonical_candidate = candidate.resolve()
+            canonical_external = external.resolve()
+
+            def redirect_file(path, *args, **kwargs):
+                if path == canonical_candidate:
+                    return canonical_external
+                return original_resolve(path, *args, **kwargs)
+
+            with (
+                patch.object(Path, "resolve", new=redirect_file),
+                patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""}),
+            ):
+                self.assertEqual(find_ffmpeg_license_files([bindir / "ffmpeg"]), [])
+
+    def test_python_license_rejects_redirected_license_file(self) -> None:
+        original_resolve = Path.resolve
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            runtime = (root / "runtime").resolve()
+            runtime.mkdir()
+            candidate = runtime / "LICENSE.txt"
+            candidate.write_text("looks local", encoding="utf-8")
+            outside = (root / "outside").resolve()
+            outside.mkdir()
+            external = outside / "LICENSE.txt"
+            external.write_text("external", encoding="utf-8")
+
+            def redirect_file(path, *args, **kwargs):
+                if path == candidate:
+                    return external
+                return original_resolve(path, *args, **kwargs)
+
+            with (
+                patch.object(Path, "resolve", new=redirect_file),
+                patch.object(sys, "base_prefix", str(runtime)),
+                self.assertRaisesRegex(SystemExit, "Python runtime license"),
+            ):
+                _python_license_file()
+
     def test_license_search_does_not_inherit_project_license(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp)
@@ -253,7 +354,42 @@ class StandaloneBuildTests(unittest.TestCase):
                     max_binary_mb=10,
                 )
 
-    def test_ffmpeg_bundle_requires_a_license_for_each_distribution(self) -> None:
+    def test_ffmpeg_bundle_rejects_colliding_license_filenames(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bindir = root / "bin"
+            bindir.mkdir()
+            ffmpeg = bindir / "ffmpeg"
+            ffprobe = bindir / "ffprobe"
+            ffmpeg.write_bytes(b"ffmpeg")
+            ffprobe.write_bytes(b"ffprobe")
+            (bindir / "NOTICE").write_text("binary notice", encoding="utf-8")
+            (root / "NOTICE").write_text("runtime notice", encoding="utf-8")
+            (root / "LICENSE").write_text("runtime license", encoding="utf-8")
+            args: list[str] = []
+            with (
+                patch(
+                    "scripts.build_standalone.resolve_binary",
+                    side_effect=lambda name: {
+                        "ffmpeg": ffmpeg,
+                        "ffprobe": ffprobe,
+                    }[name],
+                ),
+                patch.dict(
+                    os.environ,
+                    {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""},
+                ),
+                self.assertRaisesRegex(SystemExit, "same packaged filename"),
+            ):
+                add_optional_ffmpeg_binaries(
+                    args,
+                    ":",
+                    required=True,
+                    max_binary_mb=10,
+                )
+            self.assertEqual(args, [])
+
+    def test_ffmpeg_bundle_rejects_mixed_distributions(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             ffmpeg = root / "first" / "bin" / "ffmpeg"
@@ -275,7 +411,7 @@ class StandaloneBuildTests(unittest.TestCase):
                     os.environ,
                     {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""},
                 ),
-                self.assertRaisesRegex(SystemExit, "LICENSE/COPYING"),
+                self.assertRaisesRegex(SystemExit, "same FFmpeg distribution"),
             ):
                 add_optional_ffmpeg_binaries(
                     [],

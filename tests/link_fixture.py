@@ -21,10 +21,13 @@ def create_broken_link(link: Path, target: str) -> None:
         # A test runner may provision disposable relative links on the same
         # volume. Move only the exact dangling link; never copy its target.
         fixtures = fixture_directory()
+        resolved_fixtures = fixtures.resolve()
         staged = fixtures / link.name
         if (
-            fixtures.is_symlink()
-            or not fixtures.is_dir()
+            resolved_fixtures != fixtures
+            or not resolved_fixtures.is_dir()
+            or fixtures.is_symlink()
+            or getattr(fixtures, "is_junction", lambda: False)()
             or not staged.is_symlink()
             or staged.exists()
             or os.readlink(staged) != target

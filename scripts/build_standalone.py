@@ -23,7 +23,6 @@ BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit"
 EXPERIMENTAL_BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit.experimental"
 RELEASE_PYTHON = (3, 12)
 MINIMUM_MACOS_VERSION = "13.0"
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CLI_HIDDEN_IMPORTS = (
     "pptx_output_watermark.cli",
     "pptx_video_compactor",
@@ -289,62 +288,99 @@ def add_optional_ffmpeg_binaries(
     if missing:
         return
 
+    if len({_binary_distribution_root(path) for path in binaries.values()}) > 1:
+        raise SystemExit(
+            "ffmpeg and ffprobe must come from the same FFmpeg distribution directory; "
+            "mixed distributions are not supported."
+        )
+
     license_files = find_ffmpeg_license_files(binaries.values())
     if not license_files:
         raise SystemExit(
             "FFmpeg was found, but its LICENSE/COPYING files were not. "
             "Set PPTX_TOOLS_FFMPEG_LICENSE_DIR to the matching distribution license directory."
         )
+    staged_names: dict[str, Path] = {}
+    for license_path in license_files:
+        key = license_path.name.casefold()
+        previous = staged_names.setdefault(key, license_path)
+        if previous != license_path:
+            raise SystemExit(
+                "FFmpeg license files map to the same packaged filename "
+                f"{license_path.name}: {previous} and {license_path}. "
+                "Keep one copy so required notices cannot be overwritten."
+            )
     for binary_path in binaries.values():
         pyinstaller_args.extend(["--add-binary", f"{binary_path}{sep}."])
     for license_path in license_files:
         pyinstaller_args.extend(["--add-data", f"{license_path}{sep}licenses/ffmpeg"])
 
 
+def _binary_distribution_root(path: Path) -> Path:
+    directory = path.resolve().parent
+    if directory.name.casefold() == "bin":
+        return directory.parent
+    return directory
+
+
+def _binary_license_roots(path: Path) -> tuple[list[Path], list[Path]]:
+    directory = path.resolve().parent
+    canonical = [directory]
+    aliases = [path.parent]
+    # Only a distribution's bin/ layout justifies looking one level up.
+    if directory.name.casefold() == "bin":
+        canonical.append(directory.parent)
+        aliases.append(path.parent.parent)
+    return canonical, aliases
+
+
+def _explicit_license_locations(path: Path) -> dict[str, Path]:
+    """Map textual location aliases to verified directories for one binary."""
+    canonical_roots, alias_roots = _binary_license_roots(path)
+    approved: dict[str, Path] = {}
+
+    def register(alias: Path, target: Path) -> None:
+        key = os.path.normcase(os.path.normpath(str(alias)))
+        approved.setdefault(key, target)
+
+    for root, alias_root in zip(canonical_roots, alias_roots):
+        register(root, root)
+        alias_matches_root = alias_root.resolve() == root
+        if alias_matches_root:
+            register(alias_root, root)
+        licenses_dir = root / "licenses"
+        resolved_licenses = licenses_dir.resolve()
+        if resolved_licenses == root or not resolved_licenses.is_relative_to(root):
+            continue
+        register(licenses_dir, resolved_licenses)
+        if alias_matches_root:
+            alias_licenses = alias_root / "licenses"
+            if alias_licenses.resolve() == resolved_licenses:
+                register(alias_licenses, resolved_licenses)
+    return approved
+
+
 def find_ffmpeg_license_files(binary_paths: Iterable[Path]) -> list[Path]:
     explicit = os.environ.get("PPTX_TOOLS_FFMPEG_LICENSE_DIR", "").strip()
     binaries = list(binary_paths)
+    if len({_binary_distribution_root(path) for path in binaries}) > 1:
+        return []
     found: dict[Path, None] = {}
-    roots_by_binary = []
+    roots_by_binary: list[list[Path]] = []
     if explicit:
-        # The override selects a known distribution directory. It must not be
-        # used to read arbitrary files named by the environment.
-        approved: dict[str, Path] = {}
-
-        def approve(candidate: Path) -> None:
-            resolved = candidate.resolve()
-            for alias in (candidate, resolved):
-                key = os.path.normcase(os.path.normpath(str(alias)))
-                approved.setdefault(key, resolved)
-
-        for path in binaries:
-            directory = path.resolve().parent
-            distribution_roots = [directory]
-            if directory.name.casefold() == "bin":
-                distribution_roots.append(directory.parent)
-            for root in distribution_roots:
-                approve(root)
-                approve(root / "licenses")
-            raw_directory = path.parent
-            approve(raw_directory)
-            if raw_directory.name.casefold() == "bin":
-                approve(raw_directory.parent)
-                approve(raw_directory.parent / "licenses")
-        approve(PROJECT_ROOT / "release-assets/ffmpeg-runtime/licenses")
-        # Compare text only. The environment value never becomes a path object.
+        # The environment value is only a lookup key. Each binary must belong
+        # to the selected distribution; one license directory cannot cover another.
         requested = os.path.normcase(os.path.normpath(explicit))
-        selected = approved.get(requested)
-        if selected is not None:
+        for path in binaries:
+            selected = _explicit_license_locations(path).get(requested)
+            if selected is None:
+                return []
             roots_by_binary.append([selected])
         if not roots_by_binary:
             return []
     else:
         for path in binaries:
-            directory = path.resolve().parent
-            roots = [directory]
-            # Only a distribution's bin/ layout justifies looking one level up.
-            if directory.name.casefold() == "bin":
-                roots.append(directory.parent)
+            roots, _aliases = _binary_license_roots(path)
             roots_by_binary.append(roots)
     for roots in roots_by_binary:
         matches: list[Path] = []
@@ -440,8 +476,13 @@ def _python_license_file() -> Path:
     ):
         for filename in ("LICENSE.txt", "LICENSE"):
             candidate = root / filename
-            if candidate.is_file() and candidate.stat().st_size:
-                return candidate
+            resolved = candidate.resolve()
+            if (
+                resolved.parent == root
+                and resolved.is_file()
+                and resolved.stat().st_size
+            ):
+                return resolved
     raise SystemExit("Python runtime license file was not found; refusing to package.")
 
 
