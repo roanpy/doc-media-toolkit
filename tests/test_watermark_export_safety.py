@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from link_fixture import create_broken_link
+
 from PIL import Image
 
 from pptx_output_watermark import export_pipeline as pipeline
@@ -176,9 +178,6 @@ class ExportSafetyTest(unittest.TestCase):
         self.assertEqual(self.default.read_bytes(), b"concurrent")
 
     def test_default_skips_symlink(self):
-        try:
-            self.default.symlink_to(self.root / "absent.png")
-        except OSError as exc:
-            self.skipTest(str(exc))
+        create_broken_link(self.default, "absent.png")
         self.assertEqual(self.export().name, "sample_watermarked_2.png")
         self.assertFalse(self.default.exists())

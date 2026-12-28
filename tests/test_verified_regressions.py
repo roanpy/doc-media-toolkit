@@ -3399,7 +3399,6 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(len(errors), 1)
 
-    @unittest.skipIf(os.name == "nt", "POSIX process-group regression")
     def test_compactor_cancel_terminates_child_process_group(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -3407,13 +3406,13 @@ class DesktopLifecycleTest(unittest.TestCase):
             survived = root / "survived"
             cancelled = threading.Event()
             child_code = (
-                "import pathlib,sys,time; time.sleep(1); "
+                "import pathlib,sys,time; pathlib.Path(sys.argv[2]).touch(); time.sleep(1); "
                 "pathlib.Path(sys.argv[1]).write_text('alive'); time.sleep(30)"
             )
             parent_code = (
                 "import pathlib,subprocess,sys,time; "
-                "subprocess.Popen([sys.executable,'-c',sys.argv[3],sys.argv[2]]); "
-                "pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(30)"
+                "subprocess.Popen([sys.executable,'-c',sys.argv[3],sys.argv[2],sys.argv[1]]); "
+                "time.sleep(30)"
             )
 
             def run_child() -> None:
@@ -3434,12 +3433,12 @@ class DesktopLifecycleTest(unittest.TestCase):
 
             thread = threading.Thread(target=run_child)
             thread.start()
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 10
             while not ready.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertTrue(ready.exists())
             cancelled.set()
-            thread.join(timeout=3)
+            thread.join(timeout=10)
+            self.assertTrue(ready.exists())
             time.sleep(1.1)
 
             self.assertFalse(thread.is_alive())

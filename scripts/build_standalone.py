@@ -303,25 +303,40 @@ def add_optional_ffmpeg_binaries(
 def find_ffmpeg_license_files(binary_paths: Iterable[Path]) -> list[Path]:
     explicit = os.environ.get("PPTX_TOOLS_FFMPEG_LICENSE_DIR", "").strip()
     found: dict[Path, None] = {}
-    roots_by_binary = (
-        [[Path(explicit).expanduser().resolve()]]
-        if explicit
-        else [list(Path(path).resolve().parents)[:4] for path in binary_paths]
-    )
+    roots_by_binary = []
+    if explicit:
+        roots_by_binary.append([Path(explicit).expanduser().resolve()])
+    else:
+        for path in binary_paths:
+            directory = path.resolve().parent
+            roots = [directory]
+            # Only a distribution's bin/ layout justifies looking one level up.
+            if directory.name.casefold() == "bin":
+                roots.append(directory.parent)
+            roots_by_binary.append(roots)
     for roots in roots_by_binary:
         matches: list[Path] = []
         for root in roots:
-            if not root.is_dir():
+            if (
+                not root.is_dir()
+                or (root / "pyproject.toml").is_file()
+                or (root / ".git").exists()
+            ):
                 continue
             for pattern in ("*LICENSE*", "*COPYING*", "*NOTICE*"):
                 matches.extend(
                     candidate.resolve()
                     for candidate in root.glob(pattern)
                     if candidate.is_file()
+                    and candidate.stat().st_size
+                    and candidate.resolve().parent == root
                 )
             if matches:
                 break
-        if not matches:
+        if not any(
+            "license" in item.name.casefold() or "copying" in item.name.casefold()
+            for item in matches
+        ):
             return []
         found.update(dict.fromkeys(matches))
     return sorted(found)
@@ -380,20 +395,15 @@ def runtime_distribution_names(project_name: str = "doc-media-toolkit") -> list[
 def _python_license_file() -> Path:
     base_prefix = Path(sys.base_prefix).resolve()
     version_dir = f"python{sys.version_info[0]}.{sys.version_info[1]}"
-    roots = [Path(sys.executable).resolve().parent, base_prefix]
-    for root in roots:
-        for candidate_root in (root, *list(root.parents)[:4]):
-            for filename in ("LICENSE.txt", "LICENSE"):
-                candidate = candidate_root / filename
-                if candidate.is_file():
-                    return candidate
-        for candidate in (
-            base_prefix / "share" / "doc" / version_dir / "LICENSE.txt",
-            base_prefix / "share" / "doc" / version_dir / "LICENSE",
-            base_prefix / "lib" / version_dir / "LICENSE.txt",
-            base_prefix / "lib" / version_dir / "LICENSE",
-        ):
-            if candidate.is_file():
+    # A virtualenv launcher can live under a completely unrelated project.
+    for root in (
+        base_prefix,
+        base_prefix / "share" / "doc" / version_dir,
+        base_prefix / "lib" / version_dir,
+    ):
+        for filename in ("LICENSE.txt", "LICENSE"):
+            candidate = root / filename
+            if candidate.is_file() and candidate.stat().st_size:
                 return candidate
     raise SystemExit("Python runtime license file was not found; refusing to package.")
 

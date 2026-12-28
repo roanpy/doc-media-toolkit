@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from link_fixture import create_broken_link
+
 from pptx_output_watermark.gui import detect_language as detect_watermark_language
 from pptx_tools import __version__
 from pptx_tools.gui import detect_language as detect_shell_language
@@ -266,7 +268,7 @@ class OpenSourceReadinessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             linked = root / "broken-link"
-            linked.symlink_to(root / "missing")
+            create_broken_link(linked, "missing")
             with patch(
                 "scripts.check_public_safety.subprocess.run",
                 side_effect=FileNotFoundError,

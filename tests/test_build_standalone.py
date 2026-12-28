@@ -55,9 +55,41 @@ class StandaloneBuildTests(unittest.TestCase):
                 found = find_ffmpeg_license_files([])
         self.assertEqual(len(found), 3)
 
+    def test_license_search_does_not_inherit_project_license(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            (project / "LICENSE").write_text("project only", encoding="utf-8")
+            (project / "pyproject.toml").touch()
+            tools = project / "tools"
+            tools.mkdir()
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""}):
+                self.assertEqual(find_ffmpeg_license_files([tools / "ffmpeg.exe"]), [])
+                (project / "bin").mkdir()
+                self.assertEqual(
+                    find_ffmpeg_license_files([project / "bin/ffmpeg.exe"]), []
+                )
+                (tools / "NOTICE").write_text("notice", encoding="utf-8")
+                (tools / "LICENSE").touch()
+                self.assertEqual(find_ffmpeg_license_files([tools / "ffmpeg.exe"]), [])
+            runtime = project / "runtime"
+            runtime.mkdir()
+            with (
+                patch.object(
+                    sys, "executable", str(project / ".venv/Scripts/python.exe")
+                ),
+                patch.object(sys, "base_prefix", str(runtime)),
+            ):
+                with self.assertRaisesRegex(SystemExit, "Python runtime license"):
+                    _python_license_file()
+                license_file = runtime / "LICENSE.txt"
+                license_file.write_text("PSF", encoding="utf-8")
+                self.assertEqual(_python_license_file(), license_file.resolve())
+
     def test_python_license_lookup_supports_nested_runtime_docs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
+            (root / "LICENSE").write_text("project", encoding="utf-8")
+            root = root / "runtime"
             nested = (
                 root
                 / "share"
