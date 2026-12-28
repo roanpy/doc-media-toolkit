@@ -119,8 +119,12 @@ Notes:
   their distribution root above `bin/`, or in its `licenses/` child directory.
   `PPTX_TOOLS_FFMPEG_LICENSE_DIR` can select an existing distribution root or
   its `licenses/` directory, or the documented
-  `release-assets/ffmpeg-runtime/licenses` directory. Unrelated paths are ignored.
-  A project license or NOTICE alone is insufficient.
+  `release-assets/ffmpeg-runtime/licenses` directory. Both bundled binaries must
+  come from the same FFmpeg distribution, and the selected directory must belong
+  to it; mixed distributions are rejected. Unrelated paths and symlinks leaving
+  a distribution root are ignored. Distinct license or notice files that would
+  collide at the same packaged filename are also rejected. A project license or
+  NOTICE alone is insufficient.
 - For Windows tests without symlink creation rights, set
   `DMT_TEST_DISPOSABLE_LINKS=1`. In `<system temp>/dmt-test-disposable-links`
   (as reported by Python's `tempfile.gettempdir()`), create two disposable file
