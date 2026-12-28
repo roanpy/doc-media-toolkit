@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from link_fixture import create_broken_link, fixture_directory
+
 from pptx_output_watermark.gui import detect_language as detect_watermark_language
 from pptx_tools import __version__
 from pptx_tools.gui import detect_language as detect_shell_language
@@ -266,7 +268,7 @@ class OpenSourceReadinessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             linked = root / "broken-link"
-            linked.symlink_to(root / "missing")
+            create_broken_link(linked, "missing")
             with patch(
                 "scripts.check_public_safety.subprocess.run",
                 side_effect=FileNotFoundError,
@@ -274,6 +276,50 @@ class OpenSourceReadinessTest(unittest.TestCase):
                 paths = public_files(root)
 
         self.assertEqual(paths, [linked])
+
+    def test_link_fallback_consumes_only_fixed_disposable_fixture(self) -> None:
+        def deny_symlink(_path, _target):
+            error = OSError("symlink privilege unavailable")
+            error.winerror = 1314
+            raise error
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            fixture_dir = root / "dmt-test-disposable-links"
+            fixture_dir.mkdir()
+            staged = fixture_dir / "sample_watermarked.png"
+            staged.symlink_to("absent.png")
+            destination = root / "sample_watermarked.png"
+            with (
+                patch("link_fixture.tempfile.gettempdir", return_value=temp_dir),
+                patch.object(Path, "symlink_to", new=deny_symlink),
+                patch.dict(os.environ, {"DMT_TEST_DISPOSABLE_LINKS": "1"}),
+            ):
+                self.assertEqual(fixture_directory(), fixture_dir.resolve())
+                create_broken_link(destination, "absent.png")
+            self.assertTrue(destination.is_symlink())
+            self.assertEqual(os.readlink(destination), "absent.png")
+            self.assertFalse(staged.exists() or staged.is_symlink())
+
+    def test_link_fallback_requires_explicit_opt_in(self) -> None:
+        def deny_symlink(_path, _target):
+            error = OSError("symlink privilege unavailable")
+            error.winerror = 1314
+            raise error
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            unrelated = root / "unrelated"
+            unrelated.mkdir()
+            (unrelated / "sample_watermarked.png").symlink_to("absent.png")
+            destination = root / "sample_watermarked.png"
+            with (
+                patch.object(Path, "symlink_to", new=deny_symlink),
+                patch.dict(os.environ, {"DMT_TEST_DISPOSABLE_LINKS": str(unrelated)}),
+                self.assertRaises(OSError),
+            ):
+                create_broken_link(destination, "absent.png")
+            self.assertFalse(destination.exists() or destination.is_symlink())
 
     def test_source_distribution_includes_document_fixtures(self) -> None:
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")

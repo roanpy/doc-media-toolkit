@@ -114,6 +114,20 @@ Notes:
   Python runtime license, Qt LGPL/GPL texts, asset licenses, and installed Python
   package metadata/license files under `licenses/`; missing required notices fail
   the build.
+- Python licenses come from the base interpreter installation, never from
+  virtualenv ancestors. Keep FFmpeg license texts beside the binaries, at
+  their distribution root above `bin/`, or in its `licenses/` child directory.
+  `PPTX_TOOLS_FFMPEG_LICENSE_DIR` can select an existing distribution root or
+  its `licenses/` directory, or the documented
+  `release-assets/ffmpeg-runtime/licenses` directory. Unrelated paths are ignored.
+  A project license or NOTICE alone is insufficient.
+- For Windows tests without symlink creation rights, set
+  `DMT_TEST_DISPOSABLE_LINKS=1`. In `<system temp>/dmt-test-disposable-links`
+  (as reported by Python's `tempfile.gettempdir()`), create two disposable file
+  symlinks: `broken-link` pointing to `missing`, and `sample_watermarked.png`
+  pointing to `absent.png`. Targets must be relative and absent. Tests consume
+  these fixtures only on WinError 1314. Set `PPTX_TOOLS_SOFFICE` to the
+  LibreOffice executable for DOCX and XLSX layout tests.
 - macOS DMG builds contain only `Doc Media Toolkit.app` and an `Applications` shortcut, not the local `/Applications` contents.
 - `PPTX -> PDF`: Windows uses PowerPoint/WPS COM first and falls back to LibreOffice; macOS uses LibreOffice first and falls back to Keynote.
 - `DOCX -> PDF`: Windows uses Word/WPS COM first and falls back to LibreOffice; macOS uses LibreOffice first and falls back to Pages.
