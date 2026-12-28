@@ -52,8 +52,43 @@ class StandaloneBuildTests(unittest.TestCase):
             for name in ("FFmpeg-LICENSE.md", "x264-COPYING", "zlib-LICENSE"):
                 (root / name).write_text("license", encoding="utf-8")
             with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": temp_dir}):
-                found = find_ffmpeg_license_files([])
+                found = find_ffmpeg_license_files([root / "bin" / "ffmpeg"])
         self.assertEqual(len(found), 3)
+
+    def test_ffmpeg_license_override_accepts_distribution_licenses_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime = Path(temp_dir)
+            licenses = runtime / "licenses"
+            licenses.mkdir()
+            (licenses / "FFmpeg-LICENSE.md").write_text("license", encoding="utf-8")
+            with patch.dict(
+                os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(licenses)}
+            ):
+                found = find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"])
+        self.assertEqual(found, [(licenses / "FFmpeg-LICENSE.md").resolve()])
+
+    def test_ffmpeg_license_override_rejects_unrelated_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            runtime = root / "runtime"
+            unrelated = root / "unrelated"
+            runtime.mkdir()
+            unrelated.mkdir()
+            (unrelated / "LICENSE").write_text("unrelated", encoding="utf-8")
+            with patch.dict(
+                os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": str(unrelated)}
+            ):
+                self.assertEqual(
+                    find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"]), []
+                )
+                (runtime / "bin").mkdir()
+                self.assertEqual(
+                    find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"]), []
+                )
+                (runtime / "bin" / "LICENSE").write_text("runtime", encoding="utf-8")
+                self.assertEqual(
+                    find_ffmpeg_license_files([runtime / "bin" / "ffmpeg"]), []
+                )
 
     def test_license_search_does_not_inherit_project_license(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -84,6 +119,22 @@ class StandaloneBuildTests(unittest.TestCase):
                 license_file = runtime / "LICENSE.txt"
                 license_file.write_text("PSF", encoding="utf-8")
                 self.assertEqual(_python_license_file(), license_file.resolve())
+
+    def test_ffmpeg_license_search_keeps_looking_after_notice_only_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runtime = Path(temp_dir)
+            bindir = runtime / "bin"
+            bindir.mkdir()
+            (bindir / "ffmpeg").write_bytes(b"ffmpeg")
+            (bindir / "NOTICE").write_text("notice", encoding="utf-8")
+            license_file = runtime / "LICENSE"
+            license_file.write_text("license", encoding="utf-8")
+            with patch.dict(os.environ, {"PPTX_TOOLS_FFMPEG_LICENSE_DIR": ""}):
+                found = find_ffmpeg_license_files([bindir / "ffmpeg"])
+        self.assertEqual(
+            found,
+            sorted([(bindir / "NOTICE").resolve(), license_file.resolve()]),
+        )
 
     def test_python_license_lookup_supports_nested_runtime_docs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

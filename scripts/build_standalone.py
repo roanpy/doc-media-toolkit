@@ -23,6 +23,7 @@ BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit"
 EXPERIMENTAL_BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit.experimental"
 RELEASE_PYTHON = (3, 12)
 MINIMUM_MACOS_VERSION = "13.0"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CLI_HIDDEN_IMPORTS = (
     "pptx_output_watermark.cli",
     "pptx_video_compactor",
@@ -302,12 +303,43 @@ def add_optional_ffmpeg_binaries(
 
 def find_ffmpeg_license_files(binary_paths: Iterable[Path]) -> list[Path]:
     explicit = os.environ.get("PPTX_TOOLS_FFMPEG_LICENSE_DIR", "").strip()
+    binaries = list(binary_paths)
     found: dict[Path, None] = {}
     roots_by_binary = []
     if explicit:
-        roots_by_binary.append([Path(explicit).expanduser().resolve()])
+        # The override selects a known distribution directory. It must not be
+        # used to read arbitrary files named by the environment.
+        approved: dict[str, Path] = {}
+
+        def approve(candidate: Path) -> None:
+            resolved = candidate.resolve()
+            for alias in (candidate, resolved):
+                key = os.path.normcase(os.path.normpath(str(alias)))
+                approved.setdefault(key, resolved)
+
+        for path in binaries:
+            directory = path.resolve().parent
+            distribution_roots = [directory]
+            if directory.name.casefold() == "bin":
+                distribution_roots.append(directory.parent)
+            for root in distribution_roots:
+                approve(root)
+                approve(root / "licenses")
+            raw_directory = path.parent
+            approve(raw_directory)
+            if raw_directory.name.casefold() == "bin":
+                approve(raw_directory.parent)
+                approve(raw_directory.parent / "licenses")
+        approve(PROJECT_ROOT / "release-assets/ffmpeg-runtime/licenses")
+        # Compare text only. The environment value never becomes a path object.
+        requested = os.path.normcase(os.path.normpath(explicit))
+        selected = approved.get(requested)
+        if selected is not None:
+            roots_by_binary.append([selected])
+        if not roots_by_binary:
+            return []
     else:
-        for path in binary_paths:
+        for path in binaries:
             directory = path.resolve().parent
             roots = [directory]
             # Only a distribution's bin/ layout justifies looking one level up.
@@ -323,15 +355,20 @@ def find_ffmpeg_license_files(binary_paths: Iterable[Path]) -> list[Path]:
                 or (root / ".git").exists()
             ):
                 continue
+            root_matches: list[Path] = []
             for pattern in ("*LICENSE*", "*COPYING*", "*NOTICE*"):
-                matches.extend(
+                root_matches.extend(
                     candidate.resolve()
                     for candidate in root.glob(pattern)
                     if candidate.is_file()
                     and candidate.stat().st_size
                     and candidate.resolve().parent == root
                 )
-            if matches:
+            matches.extend(root_matches)
+            if any(
+                "license" in item.name.casefold() or "copying" in item.name.casefold()
+                for item in root_matches
+            ):
                 break
         if not any(
             "license" in item.name.casefold() or "copying" in item.name.casefold()
