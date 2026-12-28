@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Distinguish navigation, panels and list rows in both themes, with orange for the active tool and library switch.
+- Reduce redundant file checks when opening video libraries. Existing PPTX metadata is reused; video status is still checked on refresh.
+
 ### Security
 
 - Exclude unused Pillow ImageMath modules from GUI and CLI bundles and

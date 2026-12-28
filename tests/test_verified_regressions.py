@@ -802,6 +802,41 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(action.text(), "Review & Merge")
         dialog.close()
 
+    def test_library_prompt_reuses_fresh_tree_status(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project = VideoProject.create(Path(temp_dir) / "library")
+            window = VideoLibraryMainWindow()
+            self.addCleanup(window.close)
+            window.project = project
+            project.families().append(
+                {
+                    "id": "family",
+                    "name": "Sample",
+                    "active_variant_id": "v",
+                    "variants": [
+                        {
+                            "id": "v",
+                            "label": "source",
+                            "path": "media/a.mp4",
+                            "sha256": "a" * 64,
+                            "size_bytes": 1,
+                        }
+                    ],
+                }
+            )
+            with (
+                patch.object(
+                    project, "status", return_value="metadata_drift"
+                ) as status,
+                patch("pptx_tools.video_manager_gui._exec_centered_message") as prompt,
+            ):
+                window.refresh_views()
+                window._offer_refresh_modified_variants()
+                status.assert_called_once()
+                prompt.assert_called_once()
+                self.assertTrue(window.video_tree.topLevelItem(0).isExpanded())
+                self.assertTrue(window.video_tree.uniformRowHeights())
+
     def test_restored_library_offers_batch_status_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project = VideoProject.create(Path(temp_dir) / "library")
@@ -1131,6 +1166,8 @@ class DesktopLifecycleTest(unittest.TestCase):
         for mode in ("light", "dark"):
             set_appearance(mode)
             desk, sidebar, paper = themed_sheet("@canvas @sidebar #0f1720").split()
+            self.assertEqual(len({desk, sidebar, paper}), 3)
+            self.assertNotEqual(themed_sheet("#131f2d"), paper)
             self.assertTrue(all(QColor(c).isValid() for c in (desk, sidebar, paper)))
             self.assertLess(luminance(desk), luminance(paper))
             if mode == "light":
@@ -1249,7 +1286,8 @@ class DesktopLifecycleTest(unittest.TestCase):
         window.close()
         restored = ToolboxMainWindow()
         self.addCleanup(restored.close)
-        self.assertIn("#f3f5f8", restored.styleSheet())
+        self.assertIn("#d7e0eb", restored.styleSheet())
+        self.assertIn("#bc4800", restored.styleSheet())
         self.assertFalse(restored.theme_button.icon().isNull())
 
     def test_switching_tabs_preserves_window_and_settings(self) -> None:
