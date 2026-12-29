@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Verify standalone executables and bundled files for excluded Pillow ImageMath modules before signing or distribution. This does not change the locked Pillow version.
 - In profile mode, keep a single compatible low-bitrate AAC-LC track in MP4 videos instead of re-encoding it and losing a library fingerprint match. Target-size compression still uses its original audio budget.
 - Check Windows process ownership without sending console signals when two writers compete for an image or video library lock.
 - Recover missing library manifests from the sibling backup even when opened by file path. Image and video saves now validate before replacement and use unique temporary backups.

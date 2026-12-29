@@ -642,6 +642,21 @@ def remove_conflicting_dist_output(dist_root: Path, args: argparse.Namespace) ->
         output_path.unlink()
 
 
+def verify_pillow_bundle(executable: Path, bundle_dir: Path | None = None) -> None:
+    """Check the actual PYZ, onefile payload and loose extensions before signing."""
+    from PyInstaller.archive.readers import pkg_archive_contents
+
+    entries = pkg_archive_contents(str(executable), recursive=True)
+    if "PIL.Image" not in entries:
+        raise SystemExit("Cannot verify Pillow: PIL.Image missing from bundled archive")
+    if bundle_dir is not None:
+        entries.extend(path.name for path in bundle_dir.rglob("*"))
+    for entry in entries:
+        # PYZ uses dotted imports; native extensions use platform paths and ABI tags.
+        if re.search(r"(?:^|[./\\])(?:ImageMath|_imagingmath)(?:\.|$)", entry, re.I):
+            raise SystemExit(f"Unexpected Pillow ImageMath module in bundle: {entry}")
+
+
 def project_version(project_root: Path) -> str:
     version_file = project_root / "src" / "pptx_tools" / "__init__.py"
     module = ast.parse(
@@ -876,8 +891,10 @@ def main() -> int:
     pyinstaller.run(pyinstaller_args)
 
     if sys.platform == "darwin" and args.gui:
+        app_bundle = dist_root / f"{args.name}.app"
+        verify_pillow_bundle(app_bundle / "Contents" / "MacOS" / args.name, app_bundle)
         finalize_macos_bundle_metadata(
-            dist_root / f"{args.name}.app",
+            app_bundle,
             version=project_version(project_root),
             codesign_identity=args.codesign_identity,
             bundle_identifier=(
@@ -886,6 +903,11 @@ def main() -> int:
                 else BUNDLE_IDENTIFIER
             ),
         )
+    elif args.onefile:
+        verify_pillow_bundle(dist_root / binary_name(args.name))
+    else:
+        bundle = dist_root / args.name
+        verify_pillow_bundle(bundle / binary_name(args.name), bundle)
 
     if args.dmg:
         app_bundle = dist_root / f"{args.name}.app"
