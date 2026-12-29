@@ -22,6 +22,30 @@ class _FakeProcess:
 
 
 class QualityAuditFfmpegResolutionTest(unittest.TestCase):
+    def test_calibration_never_overwrites_an_input_or_existing_report(self):
+        import sys
+        from zipfile import ZipFile
+        from scripts import calibrate_image_quality as calibration
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deck = root / "sample.pptx"
+            with ZipFile(deck, "w"):
+                pass
+            report = root / "previous.md"
+            report.write_bytes(b"keep")
+            for target in (report, deck, root / "nested" / ".." / "other.md"):
+                with (
+                    self.subTest(name=target.name),
+                    patch.object(sys, "argv", ["calibration", str(target), str(deck)]),
+                ):
+                    before = deck.read_bytes()
+                    with self.assertRaises(SystemExit):
+                        calibration.main()
+                    self.assertEqual(deck.read_bytes(), before)
+                    self.assertEqual(report.read_bytes(), b"keep")
+                    self.assertFalse((root / "other.md").exists())
+
     def test_calibration_keeps_source_separate_from_quality_outputs(self):
         import sys
         from zipfile import ZipFile
