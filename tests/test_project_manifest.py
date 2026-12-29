@@ -1,15 +1,30 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from pptx_tools.image_manager import ImageProject
+from pptx_tools.project_lock import project_write_lock
 from pptx_tools.video_manager import VideoProject
 
 
 class ProjectManifestTest(unittest.TestCase):
+    def test_live_library_lock_never_signals_a_windows_console(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with project_write_lock(root, ".lock"):
+                with patch("os.kill") as send_signal:
+                    with self.assertRaises(TimeoutError):
+                        with project_write_lock(root, ".lock", timeout_seconds=0):
+                            self.fail("a second writer took over a live lock")
+                    if os.name == "nt":
+                        send_signal.assert_not_called()
+                self.assertTrue((root / ".lock" / "owner.json").is_file())
+            self.assertFalse((root / ".lock").exists())
+
     def test_library_directory_named_like_manifest_does_not_open_its_parent(self):
         for project_type in (ImageProject, VideoProject):
             with (

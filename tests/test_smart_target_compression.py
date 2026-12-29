@@ -14,6 +14,9 @@ from pptx_video_compactor import (
     ImageAsset,
     VideoAsset,
     allocate_media_budgets,
+    append_audio_args,
+    compatible_aac_kbps,
+    assign_profile_plan,
     append_frame_rate_mode,
     applied_quality_threshold,
     audio_stream_is_usable,
@@ -50,6 +53,50 @@ from pptx_video_compactor_gui import (
 
 
 class SmartTargetContractTest(unittest.TestCase):
+    def test_profile_preserves_only_compatible_aac_and_target_resets_copy(self):
+        path = Path("video.mp4")
+        track = dict(
+            codec_type="audio",
+            codec_name="aac",
+            profile="LC",
+            channels=1,
+            bit_rate="69321",
+        )
+        self.assertEqual(compatible_aac_kbps(path, [track]), 70)
+        for change in (
+            {"codec_name": "mp3"},
+            {"profile": "HE-AAC"},
+            {"channels": 6},
+            {"bit_rate": "96001"},
+            {"bit_rate": "N/A"},
+        ):
+            self.assertEqual(compatible_aac_kbps(path, [track | change]), 0)
+        self.assertEqual(compatible_aac_kbps(path, [track, track]), 0)
+        self.assertEqual(compatible_aac_kbps(Path("sample.avi"), [track]), 0)
+        asset = VideoAsset(
+            media_path=path.name,
+            zip_size=900000,
+            duration_sec=5,
+            width=640,
+            height=360,
+            has_audio=True,
+            original_audio_kbps=69,
+            original_total_kbps=1440,
+            original_video_kbps=1371,
+            compatible_aac_kbps=70,
+        )
+        assets = {path.name: asset}
+        config = load_runtime_config(None, "aggressive")
+        assign_profile_plan(assets, "aggressive", 240, config)
+        cmd = []
+        append_audio_args(cmd, asset)
+        self.assertEqual(cmd, ["-c:a", "copy"])
+        self.assertEqual(asset.audio_kbps, 70)
+        assign_quality_plan(assets, 500000, 240, "aggressive", config)
+        cmd = []
+        append_audio_args(cmd, asset)
+        self.assertEqual(cmd[:2], ["-c:a", "aac"])
+
     def test_target_capacity_uses_decimal_megabytes(self) -> None:
         self.assertEqual(mb_to_bytes(10), 10_000_000)
         self.assertEqual(mb_to_bytes(0.25), 250_000)

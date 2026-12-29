@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- In profile mode, keep a single compatible low-bitrate AAC-LC track in MP4 videos instead of re-encoding it and losing a library fingerprint match. Target-size compression still uses its original audio budget.
+- Check Windows process ownership without sending console signals when two writers compete for an image or video library lock.
 - Recover missing library manifests from the sibling backup even when opened by file path. Image and video saves now validate before replacement and use unique temporary backups.
 - Filter existing image rows instead of rebuilding the library for every search. Both libraries reset filters on open and stop targeting rows hidden by a search.
 - Accept only absolute executable paths for external tool overrides. Compression and watermarking now share FFmpeg discovery while retaining their existing override priorities.
