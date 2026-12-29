@@ -703,13 +703,18 @@ def compact_pdf(
         )
         logger(reason)
         report_path = write_target_skip_report(
-            source, target_size_mb, reason, report_dir=report_dir
+            source,
+            target_size_mb,
+            reason,
+            report_dir=report_dir,
+            status="already_compressed",
         )
         return {
             "input": source,
             "output": source,
             "report_path": report_path,
             "skipped": True,
+            "reason": "already_compressed",
         }
 
     check_cancelled(cancel_callback)

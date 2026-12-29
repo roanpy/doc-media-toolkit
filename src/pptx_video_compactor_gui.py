@@ -1059,7 +1059,9 @@ class MainWindow(QMainWindow):
         self.is_running = False
         self.worker_thread: QThread | None = None
         self.worker: CompressionWorker | None = None
-        self.last_settings_signature: tuple[float | None, str, str, bool] | None = None
+        self.last_settings_signature: (
+            tuple[float | None, str, str, bool, bool] | None
+        ) = None
         self._suppress_settings_reset = False
 
         central = QWidget()
@@ -2643,7 +2645,7 @@ class MainWindow(QMainWindow):
 
     def on_skip_compressed_changed(self, checked: bool) -> None:
         app_settings().setValue("compression/skip_compressed", checked)
-        self.reset_statuses_for_settings_change()
+        self.on_target_changed()
 
     def reset_statuses_for_settings_change(self) -> None:
         if self._suppress_settings_reset:
@@ -2658,7 +2660,10 @@ class MainWindow(QMainWindow):
             self.file_statuses = {path: "pending" for path in self.input_paths}
             self.cleanup_session_reports()
             self.output_paths.clear()
+            self.report_paths.clear()
+            self.audit_sources.clear()
             self.original_sizes.clear()
+            self._set_forced_candidates([])
             self.failed_audits.clear()
             self.optimize_button.setEnabled(False)
             self.audit_button.setEnabled(False)
@@ -2702,7 +2707,10 @@ class MainWindow(QMainWindow):
         path = Path(raw_path)
         if self.file_statuses.get(path) in {"done", "skipped", "failed", "stopped"}:
             self.file_statuses[path] = "pending"
+            self._discard_result(path)
             self.refresh_file_list()
+            self.update_audit_button_state()
+            self.optimize_button.setEnabled(bool(self.failed_audits))
             self.current_file_label.setText(
                 self.text["ready_status"].format(count=len(self.input_paths))
             )
@@ -2714,6 +2722,20 @@ class MainWindow(QMainWindow):
             for path in self.input_paths
             if self.file_statuses.get(path, "pending") in runnable_states
         ]
+
+    def _discard_result(self, path: Path) -> None:
+        self.original_sizes.pop(path, None)
+        self.failed_audits.pop(path, None)
+        output = self.output_paths.pop(path, None)
+        if output is not None:
+            report = self.report_paths.pop(output, None)
+            self.audit_sources.pop(output, None)
+            if report is not None:
+                self.cleanup_report_path(report)
+        if path in self.forced_candidates:
+            self._set_forced_candidates(
+                [candidate for candidate in self.forced_candidates if candidate != path]
+            )
 
     def remove_selected_files(self) -> None:
         if self.is_running or self.audit_thread is not None:
@@ -2730,14 +2752,7 @@ class MainWindow(QMainWindow):
         ]
         for path in selected_paths:
             self.file_statuses.pop(path, None)
-            self.original_sizes.pop(path, None)
-            self.failed_audits.pop(path, None)
-            output_path = self.output_paths.pop(path, None)
-            if output_path is not None:
-                report = self.report_paths.pop(output_path, None)
-                self.audit_sources.pop(output_path, None)
-                if report is not None:
-                    self.cleanup_report_path(report)
+            self._discard_result(path)
         self.refresh_file_list()
         self.refresh_info_text()
         self.update_audit_button_state()
@@ -3137,28 +3152,28 @@ class MainWindow(QMainWindow):
         prefix = "状态与日志" if self.language == "zh" else "Status and logs"
         self.log_shelf.setText(f"{prefix} · {self.progress_bar.value()}% · {status}")
 
-    def update_audit_button_state(self) -> None:
-        if not hasattr(self, "audit_button"):
-            return
-        if self.is_running:
-            self.audit_button.setDisabled(True)
-            return
+    def _can_audit(self, source: Path) -> bool:
+        output = self.output_paths.get(source)
+        if not output or self.file_statuses.get(source) != "done":
+            return False
+        if output != source:
+            return True
+        # An overwritten deck can only be compared to its session snapshot.
+        snapshot = self.audit_sources.get(output)
+        return bool(
+            snapshot
+            and snapshot != output
+            and snapshot.is_file()
+            and self.report_for_output(output).is_file()
+        )
 
-        has_done = False
-        for i in range(self.file_list.count()):
-            item = self.file_list.item(i)
-            raw_path = item.data(Qt.ItemDataRole.UserRole)
-            source = Path(raw_path) if raw_path else None
-            output = self.output_paths.get(source) if source else None
-            if (
-                source
-                and output
-                and output != source
-                and item.data(Qt.ItemDataRole.UserRole + 1) == "done"
-            ):
-                has_done = True
-                break
-        self.audit_button.setDisabled(not has_done)
+    def update_audit_button_state(self) -> None:
+        if hasattr(self, "audit_button"):
+            self.audit_button.setEnabled(
+                not self.is_running
+                and self.audit_thread is None
+                and any(self._can_audit(source) for source in self.input_paths)
+            )
 
     def update_remove_button_state(self) -> None:
         if not hasattr(self, "remove_button"):
@@ -3172,39 +3187,23 @@ class MainWindow(QMainWindow):
     def run_audit(self, target_paths: set[Path] | None = None) -> None:
         if self.is_running or self.audit_thread is not None:
             return
-        done_items = []
-        for i in range(self.file_list.count()):
-            item = self.file_list.item(i)
-            raw_path = item.data(Qt.ItemDataRole.UserRole)
-            source = Path(raw_path) if raw_path else None
-            output = self.output_paths.get(source) if source else None
-            if (
-                source
-                and output
-                and output != source
-                and item.data(Qt.ItemDataRole.UserRole + 1) == "done"
-            ):
-                done_items.append(item)
-
-        if not done_items:
-            self.append_log("没有已完成的文件可供评估。")
+        done = [path for path in self.input_paths if self._can_audit(path)]
+        if not done:
+            self.append_log(
+                "没有可供评估的文件。"
+                if self.language == "zh"
+                else "No files available for assessment."
+            )
             return
-
         if target_paths is None:
-            selected_done = [
-                item for item in self.file_list.selectedItems() if item in done_items
-            ]
-            targets = selected_done if selected_done else done_items
+            selected = {
+                Path(item.data(Qt.ItemDataRole.UserRole))
+                for item in self.file_list.selectedItems()
+                if item.data(Qt.ItemDataRole.UserRole)
+            }
+            self.audit_queue = [path for path in done if path in selected] or done
         else:
-            targets = [
-                item
-                for item in done_items
-                if Path(item.data(Qt.ItemDataRole.UserRole)) in target_paths
-            ]
-
-        self.audit_queue = [
-            Path(item.data(Qt.ItemDataRole.UserRole)) for item in targets
-        ]
+            self.audit_queue = [path for path in done if path in target_paths]
         if not self.audit_queue:
             return
         self._audit_targets = set(self.audit_queue)
@@ -3618,9 +3617,27 @@ class MainWindow(QMainWindow):
         else:
             self.start_job()
 
+    def _set_forced_candidates(self, paths: list[Path]) -> None:
+        self.forced_candidates = paths
+        self.forced_button.setVisible(bool(paths))
+        self.forced_button.setEnabled(bool(paths))
+        self.update_responsive_layout(self.content_widget.width())
+
     def run_forced_candidates(self) -> None:
-        candidates = [path for path in self.forced_candidates if path.is_file()]
-        if not candidates or self.is_running:
+        if self.is_running or self.audit_thread is not None:
+            return
+        queued = set(self.input_paths)
+        candidates = [
+            path
+            for path in self.forced_candidates
+            if path in queued
+            and self.file_statuses.get(path) == "done"
+            and path.is_file()
+            and path in self.output_paths
+            and self.output_paths[path].is_file()
+        ]
+        self._set_forced_candidates(candidates)
+        if not candidates:
             return
         answer = self.show_dialog(
             "确认生成强制版" if self.language == "zh" else "Confirm forced version",
@@ -3970,7 +3987,7 @@ class MainWindow(QMainWindow):
                 self.remember_report_path(output_pptx)
         for failed_path, _ in failures:
             self.file_statuses[failed_path] = "failed"
-        self.forced_candidates = []
+        candidates = []
         for source_path, output_path, _, skipped_flag, _ in results:
             output = Path(output_path)
             if skipped_flag or "_forced" in output.stem:
@@ -3981,10 +3998,8 @@ class MainWindow(QMainWindow):
             except (OSError, ValueError, SystemExit):
                 continue
             if report.get("target", {}).get("status") == "quality_limited":
-                self.forced_candidates.append(Path(source_path))
-        self.forced_button.setVisible(bool(self.forced_candidates))
-        self.forced_button.setEnabled(bool(self.forced_candidates))
-        self.update_responsive_layout(self.content_widget.width())
+                candidates.append(Path(source_path))
+        self._set_forced_candidates(candidates)
         if cancelled:
             stopped = Path(stopped_path) if stopped_path else self.active_path
             for path, state in list(self.file_statuses.items()):

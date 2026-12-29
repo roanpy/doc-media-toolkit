@@ -175,6 +175,18 @@ class ReportLifecycleTest(unittest.TestCase):
                 self.assertTrue(report.is_file())
                 self.assertFalse(source.with_suffix(".report.json").exists())
                 self.assertEqual(source.read_bytes(), b"compressed bytes")
+                window.input_paths = [source]
+                window.file_statuses[source] = "done"
+                window.output_paths[source] = source
+                window.refresh_file_list()
+                window.update_audit_button_state()
+                self.assertTrue(window.audit_button.isEnabled())
+                with patch.object(window, "_audit_next"):
+                    window.run_audit()
+                self.assertEqual(window.audit_queue, [source])
+                window.audit_sources.clear()
+                window.update_audit_button_state()
+                self.assertFalse(window.audit_button.isEnabled())
             finally:
                 window.close()
             self.assertFalse(report.exists())

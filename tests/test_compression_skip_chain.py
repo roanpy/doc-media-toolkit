@@ -318,12 +318,13 @@ class PdfMarkerTest(unittest.TestCase):
                         {"profile": "high", "images": 1}
                     )
                 pdf.save(tagged)
-            result = compact_pdf(
-                tagged,
-                0.001,  # far below source size, would normally compress
-                logger=lambda _: None,
-            )
+            target = 0.0001  # Below the size of even a single blank PDF page.
+            result = compact_pdf(tagged, target, logger=lambda _: None)
             self.assertTrue(result["skipped"])
+            report = json.loads(result["report_path"].read_text(encoding="utf-8"))
+            self.assertGreater(report["target"]["delta_bytes"], 0)
+            self.assertEqual(report["target"]["status"], "already_compressed")
+            self.assertEqual(result["reason"], "already_compressed")
 
 
 class StandaloneImageSkipTest(unittest.TestCase):

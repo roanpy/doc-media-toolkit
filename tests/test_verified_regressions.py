@@ -2049,6 +2049,46 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertEqual(result.text(6), str(output_path))
         window.close()
 
+    def test_removed_files_cannot_be_forced_and_option_changes_clear_results(
+        self,
+    ) -> None:
+        window = CompressionMainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [
+                Path(tmp).resolve() / name for name in ("first.pptx", "second.pptx")
+            ]
+            for path in paths:
+                path.write_bytes(b"source")
+            window.set_files(paths)
+            for path in paths:
+                window.file_statuses[path] = "done"
+                window.output_paths[path] = path.with_suffix(".out.pptx")
+                window.output_paths[path].write_bytes(b"safe")
+            window.forced_candidates = paths.copy()
+            window.forced_button.show()
+            window.refresh_file_list()
+            window.file_list.clearSelection()
+            window.file_list.item(0).setSelected(True)
+            window.remove_selected_files()
+            self.assertEqual(window.forced_candidates, paths[1:])
+            with (
+                patch.object(window, "show_dialog", return_value="forced"),
+                patch.object(window, "start_job") as start,
+            ):
+                window.run_forced_candidates()
+                start.assert_called_once_with(
+                    quality_mode="forced", selected_paths=paths[1:]
+                )
+            window.file_statuses[paths[1]] = "done"
+            window.refresh_file_list()
+            window.forced_button.show()
+            window.skip_compressed_checkbox.toggle()
+            self.assertEqual(window.forced_candidates, [])
+            self.assertTrue(window.forced_button.isHidden())
+            self.assertEqual(window.results_tree.topLevelItem(0).text(6), "—")
+            self.assertEqual(window.pending_paths(), paths[1:])
+
     def test_result_size_survives_overwrite_and_reports_growth(self) -> None:
         window = CompressionMainWindow()
         self.addCleanup(window.close)

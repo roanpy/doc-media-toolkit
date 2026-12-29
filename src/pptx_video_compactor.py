@@ -811,12 +811,13 @@ def write_target_skip_report(
     reason: str,
     *,
     report_dir: Path | None = None,
+    status: str = "source_already_meets",
 ) -> Path:
     report_path = compression_report_path(
         input_path.with_name(f"{input_path.stem}.target{input_path.suffix}"), report_dir
     )
     target = target_report_fields(target_size_mb, input_path)
-    target["status"] = "source_already_meets"
+    target["status"] = status
     report = {
         "input_pptx": str(input_path),
         "output_pptx": str(input_path),
@@ -4870,7 +4871,7 @@ def _compact_document_backend(
         "output_pptx": result["output"],
         "report_path": result.get("report_path"),
         "skipped": skipped,
-        "reason": "already_meets_target" if skipped else "",
+        "reason": result.get("reason", "already_meets_target") if skipped else "",
     }
 
 
