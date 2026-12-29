@@ -273,6 +273,8 @@ class VideoAsset:
     applied_threshold: float | None = None
     quality_status: str = "not_checked"
     quality_reason: str = ""
+    compatible_aac_kbps: int = 0
+    copy_audio: bool = False
 
 
 @dataclass
@@ -1390,6 +1392,26 @@ def audio_stream_is_usable(stream: dict[str, Any]) -> bool:
     return duration > 0.0 or frames > 1
 
 
+def compatible_aac_kbps(path: Path, streams: list[dict[str, Any]]) -> int:
+    """Only remux a single, known low-bitrate AAC-LC track from MP4."""
+    tracks = [s for s in streams if s.get("codec_type") == "audio"]
+    if path.suffix.lower() != ".mp4" or len(tracks) != 1:
+        return 0
+    track = tracks[0]
+    if (
+        track.get("codec_name") != "aac"
+        or track.get("profile") != "LC"
+        or track.get("channels") not in (1, 2)
+        or not audio_stream_is_usable(track)
+    ):
+        return 0
+    try:
+        rate = int(track.get("bit_rate") or 0)
+    except (ValueError, TypeError):
+        return 0
+    return math.ceil(rate / 1000) if 0 < rate <= 96_000 else 0
+
+
 def reduces_frame_rate(asset: VideoAsset) -> bool:
     return asset.target_fps > 0 and asset.original_fps > asset.target_fps + 0.5
 
@@ -1498,6 +1520,7 @@ def extract_videos(
             )
             asset.original_frame_count = stream_frame_count(video_stream)
             asset.has_audio = audio_stream is not None
+            asset.compatible_aac_kbps = compatible_aac_kbps(target, streams)
             asset.audio_stream_usable = audio_stream is None or audio_stream_is_usable(
                 audio_stream
             )
@@ -2375,6 +2398,7 @@ def assign_quality_plan(
     for asset in preserved_assets:
         preserve_original_video_plan(asset)
     for asset in assets.values():
+        asset.copy_audio = False
         if not asset.audio_stream_usable:
             continue
         tagged = is_tagged_compressed(asset.media_path)
@@ -2554,6 +2578,12 @@ def profile_target_fps(asset: VideoAsset, profile: str) -> float:
     return min(original_fps, float(cap))
 
 
+def _set_profile_audio_budget(asset: VideoAsset, kbps: int) -> None:
+    asset.audio_kbps = kbps
+    asset.target_total_kbps = asset.target_video_kbps + kbps
+    asset.target_bytes = int(asset.target_total_kbps * 1000 / 8 * asset.duration_sec)
+
+
 def assign_profile_plan(
     assets: dict[str, VideoAsset],
     profile: str,
@@ -2582,7 +2612,6 @@ def assign_profile_plan(
             )
 
         rendition = rendition_for_asset(asset, config)
-        asset.audio_kbps = recommend_audio_kbps(asset, 1.0, config)
         apply_video_bitrate_bounds(asset, rendition)
         dynamic_range = max(0, asset.max_video_kbps - asset.min_video_kbps)
         asset.target_video_kbps = asset.min_video_kbps + int(
@@ -2590,11 +2619,16 @@ def assign_profile_plan(
         )
         asset.target_video_kbps = min(asset.target_video_kbps, asset.max_video_kbps)
         asset.target_video_kbps = max(asset.target_video_kbps, asset.min_video_kbps)
-        asset.target_total_kbps = asset.target_video_kbps + asset.audio_kbps
-        asset.target_bytes = int(
-            asset.target_total_kbps * 1000 / 8 * asset.duration_sec
-        )
         asset.target_fps = profile_target_fps(asset, profile)
+        asset.copy_audio = False
+        if 0 < asset.compatible_aac_kbps <= int(config.audio_rules["max_kbps"]):
+            # Preserve the audio fingerprint, but don't accidentally turn a
+            # planned encode into a whole-file copy on low-bitrate sources.
+            _set_profile_audio_budget(asset, asset.compatible_aac_kbps)
+            if not should_copy(asset):
+                asset.copy_audio = True
+                continue
+        _set_profile_audio_budget(asset, recommend_audio_kbps(asset, 1.0, config))
 
 
 def assign_video_copy_plan(
@@ -2655,7 +2689,9 @@ def should_copy(asset: VideoAsset) -> bool:
 
 
 def append_audio_args(cmd: list[str], asset: VideoAsset) -> None:
-    if asset.has_audio:
+    if asset.has_audio and asset.copy_audio:
+        cmd.extend(["-c:a", "copy"])
+    elif asset.has_audio:
         cmd.extend(["-c:a", "aac", "-b:a", f"{asset.audio_kbps}k", "-ac", "2"])
     else:
         cmd.append("-an")
@@ -2885,10 +2921,7 @@ def encode_asset(
         str(passlog),
     ]
     append_frame_rate_mode(pass2, asset)
-    if asset.has_audio:
-        pass2.extend(["-c:a", "aac", "-b:a", f"{asset.audio_kbps}k", "-ac", "2"])
-    else:
-        pass2.append("-an")
+    append_audio_args(pass2, asset)
     pass2.extend(["-movflags", "+faststart", str(target)])
     if progress_callback is not None:
         pass2.extend(["-progress", "-", "-nostats"])
@@ -4354,6 +4387,7 @@ def compact_standalone_video(
             else 0
         )
 
+        asset.compatible_aac_kbps = compatible_aac_kbps(input_path, streams)
         asset_map = {asset.media_path: asset}
         if target_mode:
             assign_quality_plan(

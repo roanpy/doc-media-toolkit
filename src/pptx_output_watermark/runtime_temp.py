@@ -8,6 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from pptx_tools.process_status import pid_alive as _pid_alive
+
 OWNER_FILE_NAME = ".ppt_tools_runtime_owner.json"
 DEFAULT_MAX_AGE_HOURS = 24
 RUNTIME_PATTERNS = (
@@ -25,34 +27,6 @@ RUNTIME_PATTERNS = (
 
 def _runtime_root() -> Path:
     return Path(tempfile.gettempdir())
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        # os.kill on Windows is not a portable liveness probe. Query only;
-        # if access is denied or status is ambiguous, keep the directory.
-        import ctypes
-        from ctypes import wintypes
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.OpenProcess.restype = wintypes.HANDLE
-        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-        handle = kernel.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
-        if not handle:
-            return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER
-        kernel.CloseHandle(handle)
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return True
-    return True
 
 
 def register_runtime_dir(path: Path, *, purpose: str) -> Path:
