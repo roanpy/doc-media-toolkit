@@ -15,15 +15,16 @@ from pypdf import PdfReader
 from pptx_output_watermark.presentation_rendering import convert_document_to_pdf
 from pptx_output_watermark.pdf_rendering import _bounded_render_scale
 from pptx_video_compactor import (
+    CancelCallback,
     ImageAsset,
     ImageOccurrence,
     allocate_media_budgets,
     assign_image_plan,
-    audit_encoded_assets,
+    check_cancelled,
     classify_image_content,
     compression_report_path,
     dynamic_package_reserve_bytes,
-    encode_image_asset,
+    encode_document_images,
     experimental_output_stem,
     file_sha256,
     image_detail_metrics,
@@ -275,14 +276,15 @@ def validate_render_layout(
     *,
     logger: Logger = print,
     page_ssim_threshold: float = 0.985,
+    cancel_callback: CancelCallback | None = None,
 ) -> dict[str, Any]:
     source = source.expanduser().resolve()
     output = output.expanduser().resolve()
     rendered: list[Path] = []
     try:
-        rendered = [
-            convert_document_to_pdf(path, logger=logger) for path in (source, output)
-        ]
+        for path in (source, output):
+            check_cancelled(cancel_callback)
+            rendered.append(convert_document_to_pdf(path, logger=logger))
         readers = [PdfReader(path) for path in rendered]
         geometries = [
             [
@@ -310,6 +312,7 @@ def validate_render_layout(
                 raise RuntimeError("Rendered XLSX page count changed")
             scores: list[float] = []
             for original, candidate in zip(pages[0], pages[1], strict=True):
+                check_cancelled(cancel_callback)
                 with Image.open(original) as first, Image.open(candidate) as second:
                     if first.size != second.size:
                         raise RuntimeError("Rendered XLSX page dimensions changed")
@@ -339,7 +342,9 @@ def validate_render_layout(
                 shutil.rmtree(pdf.parent, ignore_errors=True)
 
 
-def _load_assets(source: Path, work_dir: Path) -> tuple[dict[str, ImageAsset], int]:
+def _load_assets(
+    source: Path, work_dir: Path, cancel_callback: CancelCallback | None = None
+) -> tuple[dict[str, ImageAsset], int]:
     assets: dict[str, ImageAsset] = {}
     with ZipFile(source) as archive:
         names = set(archive.namelist())
@@ -357,6 +362,7 @@ def _load_assets(source: Path, work_dir: Path) -> tuple[dict[str, ImageAsset], i
         originals = work_dir / "original_images"
         originals.mkdir(parents=True, exist_ok=True)
         for name in sorted(referenced):
+            check_cancelled(cancel_callback)
             info = archive.getinfo(name)
             media_bytes += zip_member_size(info)
             extracted = originals / name
@@ -416,6 +422,7 @@ def compact_xlsx(
     library_root: Path | None = None,
     skip_compressed: bool = True,
     report_dir: Path | None = None,
+    cancel_callback: CancelCallback | None = None,
     logger: Logger = print,
 ) -> dict[str, Any]:
     source = source.expanduser().resolve()
@@ -432,6 +439,7 @@ def compact_xlsx(
             "re-encryption runtime"
         ) from exc
 
+    check_cancelled(cancel_callback)
     target_bytes = mb_to_bytes(target_size_mb)
     if target_bytes >= source.stat().st_size:
         report_path = write_target_skip_report(
@@ -473,7 +481,7 @@ def compact_xlsx(
     work_dir = Path(tempfile.mkdtemp(prefix="xlsx_compact_experimental_"))
     completed = False
     try:
-        assets, media_bytes = _load_assets(source, work_dir)
+        assets, media_bytes = _load_assets(source, work_dir, cancel_callback)
         if not assets:
             raise RuntimeError("No safely referenced Excel images were found")
         non_media_bytes = source.stat().st_size - media_bytes
@@ -500,14 +508,10 @@ def compact_xlsx(
                 library_root=library_root,
                 skip_compressed=skip_compressed,
             )
-            for index, asset in enumerate(assets.values()):
-                asset_dir = encoded_dir / str(index)
-                asset_dir.mkdir(exist_ok=True)
-                encode_image_asset(asset, asset_dir)
-            audit_encoded_assets(
-                {},
+            encode_document_images(
                 assets,
-                video_threshold=0.95,
+                encoded_dir,
+                cancel_callback=cancel_callback,
                 image_threshold=image_ssim_threshold,
                 forced=forced,
                 logger=logger,
@@ -560,6 +564,7 @@ def compact_xlsx(
         correction_rounds = 0
         giveback_used = False
         while True:
+            check_cancelled(cancel_callback)
             next_attempt = next_target_media_budget(
                 actual_bytes=output.stat().st_size,
                 target_bytes=target_bytes,
@@ -598,10 +603,13 @@ def compact_xlsx(
             )
 
         render_validation = (
-            validate_render_layout(source, output, logger=logger)
+            validate_render_layout(
+                source, output, logger=logger, cancel_callback=cancel_callback
+            )
             if validate_render
             else {"status": "not_requested"}
         )
+        check_cancelled(cancel_callback)
         report = {
             "input_kind": "xlsm" if source.suffix.lower() == ".xlsm" else "xlsx",
             "input_pptx": str(source),

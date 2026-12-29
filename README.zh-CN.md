@@ -7,7 +7,7 @@
 
   [![源码状态：稳定](https://img.shields.io/badge/source-stable-brightgreen.svg)](#项目状态)
   [![二进制包：门禁中](https://img.shields.io/badge/binaries-signing%20%26%20license%20gated-orange.svg)](docs/INSTALL.zh-CN.md)
-  [![Version 0.2.4](https://img.shields.io/badge/version-0.2.4-2563eb.svg)](src/pptx_tools/__init__.py)
+  [![Version 0.2.5](https://img.shields.io/badge/version-0.2.5-2563eb.svg)](src/pptx_tools/__init__.py)
   [![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11--3.13-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
   [![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#快速开始)
   [![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -124,7 +124,7 @@ pptx-tools images --help
 
 ## 项目状态
 
-当前源码版本标识为**稳定版 0.2.4**。PPTX 压缩、水印、视频资产库及主要文档兼容能力已经过确认；图片资产管理是附加能力，尚未完成与核心功能同等级的深度实测。主窗口、四个工作区、设置、对话框和帮助中心均支持简体中文与英文，并在首次启动时跟随系统界面语言；也可在启动前设置 `PPTX_TOOLS_LANG=zh` 或 `PPTX_TOOLS_LANG=en` 强制切换。
+当前源码版本为 **0.2.5**，详见[更新记录](CHANGELOG.md)。PPTX 压缩、水印、视频资产库及主要文档兼容能力已经过确认；图片资产管理是附加能力，尚未完成与核心功能同等级的深度实测。主窗口、四个工作区、设置、对话框和帮助中心均支持简体中文与英文，并在首次启动时跟随系统界面语言；也可在启动前设置 `PPTX_TOOLS_LANG=zh` 或 `PPTX_TOOLS_LANG=en` 强制切换。
 
 公开仓库和 Python 分发名均为 `doc-media-toolkit`；Python 导入包仍为 `pptx_tools`，CLI 继续保留 `pptx-tools` / `pptx-tools-gui`，因此已有脚本无需修改。分发名调整用于避开 PyPI 上已有的同名无关项目。0.2.0 的 DMG/EXE 候选在产物审计后已撤回，禁止重新公开；替换安装包必须使用 0.2.2 或更高版本。剩余阻塞包括 Developer ID/公证或 Authenticode 签名、目标平台恶意软件扫描证据、产物级 SBOM/原生库清单和 Windows Qt 分发路径。仓库已提供失败关闭的证据工具，并保留固定来源的 FFmpeg 对应源码包；工具不会把未扫描的本地候选包变成正式公开包。详见[候选产物审计](docs/releases/v0.2.0-candidate-audit.md)。
 

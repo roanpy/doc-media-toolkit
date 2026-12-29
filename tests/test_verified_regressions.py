@@ -575,6 +575,16 @@ class AutomaticAuditWorkflowTest(unittest.TestCase):
         self.assertEqual(values, [90, 90])
 
 
+def wait_for_video_open(
+    case: unittest.TestCase, window: VideoLibraryMainWindow
+) -> None:
+    deadline = time.monotonic() + 5
+    while window._open_thread is not None and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    case.assertIsNone(window._open_thread)
+
+
 class DesktopLifecycleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -881,6 +891,7 @@ class DesktopLifecycleTest(unittest.TestCase):
 
                 video_window.on_activated()
                 image_window.on_activated()
+                wait_for_video_open(self, video_window)
 
                 self.assertEqual(video_window.project.root, video.root)
                 self.assertEqual(image_window.project.root, image.root)
@@ -1545,7 +1556,8 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertTrue(window.help_button.text() == "")
         self.assertFalse(window.settings_button.icon().isNull())
         self.assertFalse(window.help_button.icon().isNull())
-        self.assertIn("font-size: 18px", window.styleSheet())
+        window.header_title.ensurePolished()
+        self.assertEqual(window.header_title.font().pixelSize(), 16)
         self.assertNotIn("border-bottom", window.styleSheet())
         window.tabs.setCurrentIndex(1)
         self.assertEqual(
@@ -2021,7 +2033,9 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertIsNotNone(metadata)
             self.assertIn("PPTX", metadata.text())
             self.assertIn("估算", metadata.text())
-            self.assertIn("KB", metadata.text())
+            self.assertIn("< 1 KB", metadata.text())
+            metadata.ensurePolished()
+            self.assertEqual(metadata.font().pixelSize(), 11)
             self.assertIn("KB", window.total_estimate_label.toolTip())
             self.assertEqual(window.results_tree.topLevelItemCount(), 1)
             output_path = Path(temp_dir) / "compressed.pptx"
@@ -2034,6 +2048,70 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertEqual(result.text(5), window.text["done_marker"])
             self.assertEqual(result.text(6), str(output_path))
         window.close()
+
+    def test_removed_files_cannot_be_forced_and_option_changes_clear_results(
+        self,
+    ) -> None:
+        window = CompressionMainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [
+                Path(tmp).resolve() / name for name in ("first.pptx", "second.pptx")
+            ]
+            for path in paths:
+                path.write_bytes(b"source")
+            window.set_files(paths)
+            for path in paths:
+                window.file_statuses[path] = "done"
+                window.output_paths[path] = path.with_suffix(".out.pptx")
+                window.output_paths[path].write_bytes(b"safe")
+            window.forced_candidates = paths.copy()
+            window.forced_button.show()
+            window.refresh_file_list()
+            window.file_list.clearSelection()
+            window.file_list.item(0).setSelected(True)
+            window.remove_selected_files()
+            self.assertEqual(window.forced_candidates, paths[1:])
+            with (
+                patch.object(window, "show_dialog", return_value="forced"),
+                patch.object(window, "start_job") as start,
+            ):
+                window.run_forced_candidates()
+                start.assert_called_once_with(
+                    quality_mode="forced", selected_paths=paths[1:]
+                )
+            window.file_statuses[paths[1]] = "done"
+            window.refresh_file_list()
+            window.forced_button.show()
+            window.skip_compressed_checkbox.toggle()
+            self.assertEqual(window.forced_candidates, [])
+            self.assertTrue(window.forced_button.isHidden())
+            self.assertEqual(window.results_tree.topLevelItem(0).text(6), "—")
+            self.assertEqual(window.pending_paths(), paths[1:])
+
+    def test_result_size_survives_overwrite_and_reports_growth(self) -> None:
+        window = CompressionMainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "test.pptx"
+            source.write_bytes(bytes(2048))
+            window.set_files([source])
+            for before, after, change in ((2048, 1024, "−50%"), (1024, 2048, "+100%")):
+                # The worker may already have replaced the file before Qt handles the signal.
+                source.write_bytes(bytes(after))
+                window.on_file_started(source, before)
+                window.on_file_completed(source, False, source, after, "", "")
+                window.refresh_results_tree()
+                row = window.results_tree.topLevelItem(0)
+                self.assertEqual(row.text(2), f"{before / 1024:.1f} KB")
+                self.assertEqual(row.text(3), f"{after / 1024:.1f} KB")
+                self.assertIn(change, row.text(4))
+                self.assertEqual(row.toolTip(4), row.text(4))
+                window.update_responsive_layout(960)
+                self.assertGreater(
+                    window.results_tree.columnWidth(4),
+                    window.results_tree.fontMetrics().horizontalAdvance(row.text(4)),
+                )
 
     def test_compression_assessment_row_uses_measured_width(self) -> None:
         with patch("pptx_video_compactor_gui.detect_language", return_value="zh"):
@@ -3038,6 +3116,7 @@ class DesktopLifecycleTest(unittest.TestCase):
                     patch.object(window, "show_error") as show_error,
                 ):
                     window.choose_open_project()
+                    wait_for_video_open(self, window)
                 show_error.assert_not_called()
 
                 self.assertEqual(window.project.root, copied.resolve())
@@ -4022,7 +4101,18 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
             project.save()
             window = VideoLibraryMainWindow()
             self.addCleanup(window.close)
-            window.open_project(project.root, report_errors=False)
+            original_status = VideoProject.status
+            threads = []
+
+            def check_status(project, variant):
+                threads.append(threading.get_ident())
+                return original_status(project, variant)
+
+            with patch.object(VideoProject, "status", check_status):
+                window.open_project_async(project.root, report_errors=False)
+                wait_for_video_open(self, window)
+            self.assertEqual(len(threads), 2)
+            self.assertNotIn(threading.get_ident(), threads)
             window.video_tree.topLevelItem(0).setExpanded(False)
             window.video_tree.setCurrentItem(window.video_tree.topLevelItem(1))
             window.refresh_views()
@@ -4058,11 +4148,7 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
             self.addCleanup(window.close)
             window.open_project_async(first.root, report_errors=False)
             window.open_project_async(second.root, report_errors=False)
-            deadline = time.monotonic() + 5
-            while window._open_thread is not None and time.monotonic() < deadline:
-                QApplication.processEvents()
-                time.sleep(0.01)
-            self.assertIsNone(window._open_thread)
+            wait_for_video_open(self, window)
             self.assertIsNotNone(window.project)
             self.assertEqual(window.project.root, second.root)
 

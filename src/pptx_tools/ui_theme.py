@@ -236,15 +236,18 @@ QTreeWidget#resultsTree::item:selected {{
 QLabel#title, QLabel#pageTitle {{
     font-size: 16px;
 }}
-QLabel#sectionTitle {{
-    font-size: 13px;
+QLabel#sectionTitle, QLabel#fileName {{
+    font-size: 12px;
+}}
+QLabel#fileMeta, QLabel#fileEstimate {{
+    font-size: 11px;
 }}
 QPushButton {{
     background: @surfaceInset;
     color: @textPrimary;
     border: 1px solid @border;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 12px;
     padding: 0 10px;
 }}
 QPushButton:hover {{
@@ -412,7 +415,7 @@ QDialog QPushButton {
     color: @textPrimary;
     border: 1px solid @border;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 12px;
     min-height: 30px;
     min-width: 72px;
     padding: 0 18px;

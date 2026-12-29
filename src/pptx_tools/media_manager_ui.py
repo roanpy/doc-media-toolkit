@@ -5,12 +5,33 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtWidgets import QLineEdit
 
 from pptx_tools.ui_theme import SHARED_DIALOG_QSS, SHARED_MAIN_QSS
 
 
 LOGGER = logging.getLogger("pptx_tools.media_manager_ui")
+
+
+def connect_library_filter(
+    field: QLineEdit, count: Callable[[], int], refresh: Callable[[], None]
+) -> None:
+    """Coalesce typing in large libraries; clearing or switching is immediate."""
+    timer = QTimer(field)
+    timer.setSingleShot(True)
+    timer.setInterval(100)
+    timer.timeout.connect(refresh)
+
+    def changed(text: str) -> None:
+        if text and field.hasFocus() and count() >= 200:
+            timer.start()
+        else:
+            timer.stop()
+            refresh()
+
+    field.textChanged.connect(changed)
+
 
 MEDIA_MANAGER_STYLESHEET = (
     SHARED_MAIN_QSS
@@ -38,7 +59,7 @@ QFrame#headerCard QLabel, QLabel#pageSubtitle, QLabel#projectPath {
 }
 QLabel#pageTitle {
     color: @textPrimary;
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 600;
 }
 QLabel#pageSubtitle {
@@ -223,7 +244,7 @@ QGroupBox::title {
     left: 10px;
     padding: 0 5px;
     color: @textPrimary;
-    font-size: 13px;
+    font-size: 12px;
 }
 QTreeWidget, QPlainTextEdit, QComboBox, QLineEdit {
     background: @surfaceRaised;

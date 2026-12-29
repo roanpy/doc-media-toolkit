@@ -155,6 +155,14 @@ class CompactInputFormatDispatchTest(unittest.TestCase):
         self.assertEqual(result["reason"], "already_meets_target")
         self.assertEqual(result["output_pptx"], result["input_pptx"])
 
+    def test_pdf_marker_reason_survives_dispatch(self) -> None:
+        source = self.base / "marked.pdf"
+        result = backend_result(source, skipped=True)
+        result["reason"] = "already_compressed"
+        with patch("pdf_image_compactor.compact_pdf", return_value=result):
+            dispatched = compact_input_path(make_args(source))
+        self.assertEqual(dispatched["reason"], "already_compressed")
+
     def test_public_default_output_path_wrappers(self) -> None:
         source = (self.base / "sample.docx").resolve()
         safe = docx_image_compactor.default_output_path(source, 1.0)

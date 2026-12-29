@@ -18,7 +18,7 @@ final result: passed
 - Watermark shows two complete 16:9 pages without stretching or cropping and
   keeps the horizontal thumbnail strip below the preview. Theme switching never
   alters rendered preview pixels or explicit preview backgrounds.
-- Compression keeps right-aligned numeric columns (original, output, saved),
+- Compression keeps right-aligned numeric columns (original, output, signed change),
   semantic status coloring, opt-in video-library archive flow, quality controls,
   audit actions, and the measured assessment-row layout without overlap.
 - Video library distinguishes parent family rows (`@tableGroup`, top divider,
@@ -28,7 +28,7 @@ final result: passed
   when the manifest signature is unchanged, wraps English toolbar actions
   cleanly to a second row when measured width exceeds the container, and closes
   the overlay detail drawer via `Esc` or the close button.
-- Image library reuses pairwise `health_snapshot()` results across search and
+- Image library reuses indexed `health_snapshot()` results across search and
   health filtering, caches bounded previews (32 entries, 64 MiB pixel budget), right-aligns
   numeric columns, and supports click-to-zoom aspect-ratio-preserving preview
   (fit / 100%).

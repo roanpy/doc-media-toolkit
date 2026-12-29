@@ -2115,7 +2115,7 @@ class MainWindow(QMainWindow):
             }
             QLabel#shellTitle {
                 color: @textPrimary;
-                font-size: 18px;
+                font-size: 16px;
                 font-weight: 600;
             }
             QLabel#shellSubtitle {

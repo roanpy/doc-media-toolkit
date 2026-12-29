@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### 0.2.5 desktop build
+
+- Keep safe compression results available for retry when library selection is cancelled or a different batch finishes.
+- Allow assessment after replacing a PPTX only while its session snapshot and report are available.
+- Remove stale forced-compression actions when queue entries are removed, reset or no longer have a safe output. Refresh the result list when changing compression history preferences.
+- Distinguish PDFs skipped because of an existing compression marker (`already_compressed`) from inputs that meet the requested size.
+
+- Keep the pre-compression size even when replacing a PPTX. The Change column shows reductions (−) and growth (+).
+- Check for cancellation during DOCX, XLSX and PDF image processing and before publishing reports. A running external conversion must return before the next checkpoint.
+- Check video file status off the UI thread when opening libraries. Coalesce typing in large libraries and reuse image similarity results when only size thresholds change.
+
 ### Changed
 
 - Distinguish navigation, panels and list rows in both themes, with orange for the active tool and library switch.

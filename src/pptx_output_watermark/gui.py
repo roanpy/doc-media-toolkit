@@ -2866,12 +2866,10 @@ class MainWindow(QMainWindow):
             }
             QLabel#fileName {
                 color: #cbd5e1;
-                font-size: 13px;
                 font-weight: 600;
             }
             QLabel#fileMeta {
                 color: #94a3b8;
-                font-size: 12px;
             }
             QLabel#fileState {
                 color: #94a3b8;
@@ -2959,10 +2957,9 @@ class MainWindow(QMainWindow):
                 font-size: 12px;
             }
             QLabel#fieldLabel { font-size: 12px; }
-            QLabel#title { font-size: 16px; }
-            QLabel#sectionTitle { font-size: 13px; }
+
             QLabel#eyebrow, QLabel#subtitle, QLabel#currentFile,
-            QLabel#compactMeta, QLabel#fileMeta, QLabel#fileState,
+            QLabel#compactMeta, QLabel#fileState,
             QLabel#selectionSummary, QPushButton#disclosureButton {
                 font-size: 12px;
             }

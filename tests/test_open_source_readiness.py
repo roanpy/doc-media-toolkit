@@ -172,9 +172,12 @@ class OpenSourceReadinessTest(unittest.TestCase):
                 )
 
     def test_public_readmes_show_current_version(self) -> None:
-        self.assertEqual(__version__, "0.2.4")
+        self.assertEqual(__version__, "0.2.5")
         for name in ("README.md", "README.zh-CN.md"):
-            self.assertIn(__version__, (ROOT / name).read_text(encoding="utf-8"))
+            self.assertIn(
+                f"badge/version-{__version__}-",
+                (ROOT / name).read_text(encoding="utf-8"),
+            )
 
     def test_documented_setup_commands_exist(self) -> None:
         documented = (
