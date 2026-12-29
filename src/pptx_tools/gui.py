@@ -2120,7 +2120,7 @@ class MainWindow(QMainWindow):
             }
             QLabel#shellSubtitle {
                 color: @textMuted;
-                font-size: 12px;
+                font-size: 11px;
             }
             QPushButton#toolSwitchButton {
                 background: @surfaceInset;

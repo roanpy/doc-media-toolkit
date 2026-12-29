@@ -2021,6 +2021,8 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertIsNotNone(metadata)
             self.assertIn("PPTX", metadata.text())
             self.assertIn("估算", metadata.text())
+            self.assertIn("KB", metadata.text())
+            self.assertIn("KB", window.total_estimate_label.toolTip())
             self.assertEqual(window.results_tree.topLevelItemCount(), 1)
             output_path = Path(temp_dir) / "compressed.pptx"
             output_path.write_bytes(b"x")

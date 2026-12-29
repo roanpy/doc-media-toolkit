@@ -2963,10 +2963,10 @@ class MainWindow(QMainWindow):
             QLabel#sectionTitle { font-size: 13px; }
             QLabel#eyebrow, QLabel#subtitle, QLabel#currentFile,
             QLabel#compactMeta, QLabel#fileMeta, QLabel#fileState,
-            QLabel#selectionSummary, QLabel#subtleNote,
-            QPushButton#logShelf, QPushButton#disclosureButton {
+            QLabel#selectionSummary, QPushButton#disclosureButton {
                 font-size: 12px;
             }
+            QLabel#subtleNote, QPushButton#logShelf { font-size: 11px; }
             """
             + SHARED_MAIN_QSS,
         )

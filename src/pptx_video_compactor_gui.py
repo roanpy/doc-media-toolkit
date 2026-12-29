@@ -178,7 +178,7 @@ STRINGS = {
         "remove_file": "移除选中",
         "help_button": "使用说明",
         "total_estimate": "共 {count} 个文件 · 预计输出 {size:.1f} MB",
-        "total_estimate_ready": "共 {count} 个文件 · 预计输出 {size:.1f} MB",
+        "total_estimate_ready": "共 {count} 个文件 · 预计输出 {size}",
         "current_processing": "正在处理",
         "no_current_file": "等待开始",
         "run": "开始压缩",
@@ -278,7 +278,7 @@ STRINGS = {
         "batch_failed_summary": "失败 {failed}/{total} 个文件，详情见日志。",
         "batch_skipped_summary": "跳过 {skipped} 个文件。",
         "completion_hint": "输出文件保存在源文件同目录，完整路径见任务日志。",
-        "completion_single": "输出：{name} ({size:.1f} MB)",
+        "completion_single": "输出：{name} ({size})",
         "processing_file": "正在处理 {index}/{total}: {name}",
         "failed_title": "压缩失败",
         "failed_status": "压缩失败。",
@@ -342,7 +342,7 @@ STRINGS = {
         "remove_file": "Remove",
         "help_button": "Help",
         "total_estimate": "{count} file(s) · est. {size:.1f} MB",
-        "total_estimate_ready": "{count} file(s) · est. {size:.1f} MB",
+        "total_estimate_ready": "{count} file(s) · est. {size}",
         "current_processing": "Processing",
         "no_current_file": "Waiting",
         "run": "Run",
@@ -442,7 +442,7 @@ STRINGS = {
         "batch_failed_summary": "{failed}/{total} files failed. See the log for details.",
         "batch_skipped_summary": "{skipped} files skipped.",
         "completion_hint": "Output files are saved beside the source files. Full paths are in the task log.",
-        "completion_single": "Output: {name} ({size:.1f} MB)",
+        "completion_single": "Output: {name} ({size})",
         "processing_file": "Processing {index}/{total}: {name}",
         "failed_title": "Compression Failed",
         "failed_status": "Compression failed.",
@@ -2284,7 +2284,7 @@ class MainWindow(QMainWindow):
             }
             QPushButton, QPushButton#primaryButton, QPushButton#secondaryButton,
             QPushButton#dialogPrimaryButton, QPushButton#disclosureButton,
-            QPushButton#logShelf, QPushButton#helpIconButton {
+            QPushButton#helpIconButton {
                 font-size: 12px;
             }
             QLabel#fieldLabel, QCheckBox { font-size: 12px; }
@@ -2292,12 +2292,12 @@ class MainWindow(QMainWindow):
             QLabel#sectionTitle { font-size: 13px; }
             QLabel#logDrawerTitle { color: #f8fafc; font-size: 12px; font-weight: 600; }
             QLabel#eyebrow, QLabel#subtitle, QLabel#currentFile,
-            QLabel#outputHint, QLabel#fileMeta, QLabel#fileEstimate,
+            QLabel#fileMeta, QLabel#fileEstimate,
             QLabel#fileStatus, QLabel#fileState,
-            QPushButton#logShelf, QPushButton#disclosureButton {
+            QPushButton#disclosureButton {
                 font-size: 12px;
             }
-            QTextEdit#eventLog, QTreeWidget#resultsTree QHeaderView::section {
+            QTextEdit#eventLog, QLabel#outputHint, QPushButton#logShelf {
                 font-size: 11px;
             }
             """
@@ -2460,12 +2460,13 @@ class MainWindow(QMainWindow):
             suffix = path.suffix.lower().lstrip(".")
             source_tag = suffix.upper() if suffix else "FILE"
             state_label = self.state_label(state)
+            estimate_text = format_file_size(round(estimate_mb * 1024 * 1024))
             metadata = (
                 f"{format_file_size(int(size_mb * 1024 * 1024))} · {source_tag}"
-                f" · {self.text['estimate_label']} {estimate_mb:.1f} MB · {state_label}"
+                f" · {self.text['estimate_label']} {estimate_text} · {state_label}"
             )
             metadata_label = ElidedLabel(
-                f"{source_tag} · {self.text['estimate_label']} {estimate_mb:.1f} MB"
+                f"{source_tag} · {self.text['estimate_label']} {estimate_text}"
             )
             metadata_label.setObjectName("fileMeta")
             metadata_label.setToolTip(f"{path}\n{metadata}")
@@ -2530,7 +2531,7 @@ class MainWindow(QMainWindow):
             tooltip = self.text["initial_status"]
         else:
             estimate = self.text["total_estimate_ready"].format(
-                count=count, size=total_estimate
+                count=count, size=format_file_size(round(total_estimate * 1024 * 1024))
             )
             message = f"共 {count} 个" if self.language == "zh" else f"{count} file(s)"
             tooltip = self.text["ready_status"].format(count=count)
@@ -4033,7 +4034,7 @@ class MainWindow(QMainWindow):
             _, output_path, size_bytes, _, _ = completed[0]
             dialog_body += "\n" + self.text["completion_single"].format(
                 name=output_path.name,
-                size=size_bytes / 1024 / 1024,
+                size=format_file_size(size_bytes),
             )
         if failed and not success:
             dialog_title = self.text["failed_title"]

@@ -3666,7 +3666,7 @@ class MainWindow(QMainWindow):
                 duration = source.get("duration_sec", 0)
                 fam_res = f"{width}×{height}" if width and height else tr("未识别")
                 fam_dur = _format_duration(duration) if duration else tr("未识别")
-                fam_size = f"{source['size_bytes'] / 1024 / 1024:.1f} MB"
+                fam_size = _format_mb(source["size_bytes"])
                 fam_hashes = f"{len(family.get('known_hashes', []))}{tr(' 个')}"
                 fam_status = (
                     f"{len(family['variants'])}{tr(' 版本 · ')}"
@@ -3735,7 +3735,7 @@ class MainWindow(QMainWindow):
                     duration_text = (
                         _format_duration(duration) if duration else tr("未识别")
                     )
-                    size = f"{variant['size_bytes'] / 1024 / 1024:.1f} MB"
+                    size = _format_mb(variant["size_bytes"])
                     raw_status = (
                         "probe_error"
                         if variant.get("probe_error")
