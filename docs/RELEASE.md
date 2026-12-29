@@ -126,7 +126,8 @@ Notes:
   collide at the same packaged filename are also rejected. A project license or
   NOTICE alone is insufficient.
 - Use absolute paths without `..` for external tool overrides. FFmpeg and
-  FFprobe overrides must be executable files, not directories. Leave them
+  FFprobe overrides must be local executable files named for the expected
+  tool (e.g. `ffmpeg` or `ffmpeg.exe`), not directories or other programs. Leave them
   unset to use automatic discovery.
 - For Windows tests without symlink creation rights, set
   `DMT_TEST_DISPOSABLE_LINKS=1`. In `<system temp>/dmt-test-disposable-links`

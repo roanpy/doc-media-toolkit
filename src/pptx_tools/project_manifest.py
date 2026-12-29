@@ -10,10 +10,13 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 
+from .runtime_paths import checked_local_path
+
 
 def manifest_paths(location: Path, name: str, backup_name: str) -> tuple[Path, Path]:
     # Only expand the current user's home. Resolve the chosen directory,
     # never a manifest link that could redirect recovery to another library.
+    location = checked_local_path(location, library=True)
     if location.parts[:1] == ("~",):
         location = Path.home().joinpath(*location.parts[1:])
     if location.name == name and not location.is_dir():

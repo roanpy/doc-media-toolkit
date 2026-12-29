@@ -91,6 +91,22 @@ class RuntimeTempCleanupTest(unittest.TestCase):
 
 
 class RuntimeOverrideTest(unittest.TestCase):
+    def test_windows_tool_paths_are_local_but_libraries_can_use_shares(self):
+        from pathlib import PureWindowsPath
+        from pptx_tools.runtime_paths import checked_local_path
+
+        share = PureWindowsPath(r"\\server\media\library")
+        self.assertEqual(checked_local_path(share, library=True).name, "library")
+        for path in (
+            share,
+            PureWindowsPath(r"\\?\C:\tools\ffmpeg.exe"),
+            PureWindowsPath(r"C:\tools\binary:ffmpeg.exe"),
+            PureWindowsPath(r"C:\tools\.. \ffmpeg.exe"),
+            PureWindowsPath(r"C:ffmpeg.exe"),
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                checked_local_path(path)
+
     def test_overrides_must_be_absolute_executable_files(self):
         from pptx_output_watermark.ffmpeg_runtime import find_media_binary
         from pptx_tools.runtime_paths import executable_override
@@ -103,7 +119,11 @@ class RuntimeOverrideTest(unittest.TestCase):
             tool = root / "ffmpeg.exe"
             tool.touch()
             tool.chmod(0o700)
+            other = root / "unrelated.exe"
+            other.touch()
+            other.chmod(0o700)
             for value in (
+                str(other),
                 ".",
                 "~/ffmpeg.exe",
                 str(root),

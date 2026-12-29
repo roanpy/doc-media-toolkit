@@ -280,6 +280,7 @@ PPTX_TOOLS_WPS / PPTX_TOOLS_WPP
   - `PPTX -> PDF`：Windows 优先使用 PowerPoint/WPS COM，失败后使用 LibreOffice；macOS 优先使用 LibreOffice，缺失或短时不可用时回退 Keynote。
   - `DOCX -> PDF`：Windows 优先使用 Word/WPS COM，失败后使用 LibreOffice；macOS 优先使用 LibreOffice，缺失或短时不可用时回退 Pages。
   - `PDF` 输入：不走外部 PDF 导出引擎，直接做可编辑 PDF 加水印或图片化 PDF 重建。
+- 外部工具请指定本地安装的标准可执行文件，如 `ffmpeg`、`ffprobe.exe`、`soffice` 或 `wpp.exe`，使用不含 `..` 的绝对路径。此限制不影响通过网络共享打开资料库。
 - Windows WPS：若 WPS COM 隐藏打开失败，会再尝试可见窗口打开；如 WPS 未注册 COM，可先手动打开一次 WPS/修复安装，或设置 `PPTX_TOOLS_WPP` 指向 `wpp.exe`。
 - 媒体压缩中的视频处理：需要 `ffmpeg` / `ffprobe`，打包时建议内置；只压图片时不需要。
 - 媒体压缩中的画质评估同样依赖 `ffmpeg`，因为通过 `ffmpeg + SSIM` 对处理后的媒体逐项对比；当前不再按“体积变化很小”直接免检。
