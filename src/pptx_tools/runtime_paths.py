@@ -3,21 +3,36 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePath, PureWindowsPath
+
+
+def _checked_anchor(raw: PurePath, library: bool) -> Path:
+    if not raw.anchor:
+        return Path()
+    if isinstance(raw, PureWindowsPath):
+        drive = re.fullmatch(r"[A-Za-z]:\\", raw.anchor)
+        if drive:
+            return Path(drive[0])
+        if library:
+            # UNC requires a normal server and share, never a device namespace.
+            share = re.fullmatch(
+                r'\\\\[\w-][\w.-]*\\[^\\/:*?"<>|\x00-\x1f]+\\', raw.anchor
+            )
+            if share and not raw.drive.endswith((" ", ".")):
+                return Path(share[0])
+    elif raw.anchor == "/":
+        return Path("/")
+    elif library and raw.anchor == "//":
+        return Path("//")
+    raise ValueError("Expected a local drive or a valid library share")
 
 
 def checked_local_path(raw: PurePath, *, library: bool = False) -> Path:
     """Validate the selected path lexically before probing the filesystem."""
     if not library and (not raw.is_absolute() or ".." in raw.parts):
         raise ValueError("Runtime overrides require absolute paths without '..'")
-    if isinstance(raw, PureWindowsPath):
-        if raw.drive.startswith(("\\\\?", "\\\\.")) or (
-            not library and raw.drive.startswith("\\\\")
-        ):
-            raise ValueError("Expected a normal filesystem path")
-        if raw.anchor and not raw.is_absolute():
-            raise ValueError("Ambiguous drive-relative path")
-    result = Path(raw.anchor)
+    result = _checked_anchor(raw, library)
     for part in raw.parts[1 if raw.anchor else 0 :]:
         if any(ord(char) < 32 for char in part):
             raise ValueError("Control character in path")

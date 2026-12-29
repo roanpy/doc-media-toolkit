@@ -97,6 +97,13 @@ class RuntimeOverrideTest(unittest.TestCase):
 
         share = PureWindowsPath(r"\\server\media\library")
         self.assertEqual(checked_local_path(share, library=True).name, "library")
+        folder = PureWindowsPath(r"\\nas-1.local\共享 资料\视频")
+        self.assertEqual(checked_local_path(folder, library=True).name, "视频")
+        tool = PureWindowsPath(r"D:\Tools\ffmpeg.exe")
+        self.assertEqual(checked_local_path(tool).name, "ffmpeg.exe")
+        for anchor in (r"\\.\pipe", r"\\server\..", r"\\?\UNC\server\share"):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                checked_local_path(PureWindowsPath(anchor) / "asset", library=True)
         for path in (
             share,
             PureWindowsPath(r"\\?\C:\tools\ffmpeg.exe"),
