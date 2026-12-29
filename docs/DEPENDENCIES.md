@@ -6,9 +6,15 @@ The default installation represents the complete desktop product. It intentional
 
 ## Python support / Python 支持范围
 
-The project supports Python 3.11–3.13. Pillow 13.0.0 contains the security fixes required by the current dependency review and drops Python 3.10, which reached end-of-life in October 2026. Keeping Python 3.10 would leave the lockfile on vulnerable Pillow 12.3.0, so the minimum supported version is now 3.11. See the [Pillow 13.0.0 release notes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html).
+The project supports Python 3.11–3.13. [Pillow 13.0.0](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html) dropped Python 3.10.
 
-项目支持 Python 3.11–3.13。Pillow 13.0.0 包含本次依赖审查所需的安全修复，并停止支持已于 2026 年 10 月结束维护的 Python 3.10。继续支持 Python 3.10 会使锁文件保留有漏洞的 Pillow 12.3.0，因此最低版本提升至 3.11。详见 [Pillow 13.0.0 发布说明](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)。
+项目支持 Python 3.11–3.13。[Pillow 13.0.0](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html) 已停止支持 Python 3.10。
+
+### Pillow ImageMath
+
+The locked Pillow 13.0.0 still includes the modules affected by [GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9). The application does not use them. Standalone builds exclude both modules and check the executable and bundled files before distribution. This does not patch source installations. Once the upstream fix (13.1.0) is available on PyPI, raise the minimum version, refresh the lock and retest both platforms.
+
+锁定的 Pillow 13.0.0 仍含受影响的模块，应用不使用它们。独立打包时排除这两个模块，并检查可执行文件和随包文件。该措施不修复从源码安装的 Pillow。待 PyPI 发布官方修复版（13.1.0）后，应提高最低依赖版本、更新锁文件，并在两个平台复测。
 
 ## Direct runtime dependencies / 直接运行时依赖
 

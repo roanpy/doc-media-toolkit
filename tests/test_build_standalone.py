@@ -15,6 +15,7 @@ from scripts.build_standalone import (
     find_ffmpeg_license_files,
     notarize_macos_dmg,
     runtime_distribution_names,
+    verify_pillow_bundle,
     _python_license_file,
 )
 
@@ -54,6 +55,7 @@ class StandaloneBuildTests(unittest.TestCase):
                 patch.object(build, "require_release_python"),
                 patch.object(build, "add_bundle_license_files"),
                 patch.object(build, "remove_conflicting_dist_output"),
+                patch.object(build, "verify_pillow_bundle") as verify,
                 patch.object(build, "finalize_macos_bundle_metadata"),
                 patch.dict(
                     sys.modules,
@@ -61,12 +63,48 @@ class StandaloneBuildTests(unittest.TestCase):
                 ),
             ):
                 build.main()
+                verify.assert_called_once()
                 args = installer.run.call_args.args[0]
                 excluded = {
                     b for a, b in zip(args, args[1:]) if a == "--exclude-module"
                 }
                 self.assertTrue({"PIL.ImageMath", "PIL._imagingmath"} <= excluded)
                 self.assertNotIn("PIL", excluded)
+
+    def test_pillow_bundle_checks_embedded_and_external_modules(self) -> None:
+        readers = Mock()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(sys.modules, {"PyInstaller.archive.readers": readers}),
+        ):
+            root = Path(tmp)
+            exe = root / "tool.exe"
+            safe = [
+                "PIL.Image",
+                "PIL.TiffImagePlugin",
+                r"PIL\_imaging.cp312-win_amd64.pyd",
+            ]
+            readers.pkg_archive_contents.return_value = safe
+            verify_pillow_bundle(exe)
+            readers.pkg_archive_contents.assert_called_once_with(
+                str(exe), recursive=True
+            )
+            for name in ("PIL.ImageMath", r"PIL\_imagingmath.cp312-win_amd64.pyd"):
+                readers.pkg_archive_contents.return_value = [*safe, name]
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(SystemExit, "ImageMath"),
+                ):
+                    verify_pillow_bundle(exe)
+            readers.pkg_archive_contents.return_value = []
+            with self.assertRaisesRegex(SystemExit, "PIL.Image"):
+                verify_pillow_bundle(exe)
+            readers.pkg_archive_contents.return_value = safe
+            extension = root / "Frameworks/PIL/_imagingmath.cpython-312-darwin.so"
+            extension.parent.mkdir(parents=True)
+            extension.touch()
+            with self.assertRaisesRegex(SystemExit, "ImageMath"):
+                verify_pillow_bundle(exe, root)
 
     def test_ffmpeg_license_lookup_accepts_component_prefixed_names(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

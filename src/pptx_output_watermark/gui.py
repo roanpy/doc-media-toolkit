@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QFont,
     QFontDatabase,
     QIcon,
+    QImageReader,
     QPainter,
     QPixmap,
 )
@@ -247,6 +248,7 @@ PREVIEW_BACKGROUND_THEMES = [
     },
     {"key": "auto", "zh": "自动", "en": "Auto"},
 ]
+SAMPLE_THEMES = {theme["key"]: theme for theme in PREVIEW_BACKGROUND_THEMES}
 
 STRINGS = {
     "zh": {
@@ -313,6 +315,7 @@ STRINGS = {
         "preview_title": "效果预览",
         "preview_note": "仅渲染前几页看效果，不展示视频交互。",
         "preview_waiting": "选择左侧文件后自动生成预览。",
+        "preview_samples": "水印示例：上白底，下黑底。选择文件后显示实际预览。",
         "preview_thumbnails_empty": "选择文件后显示页面缩略图",
         "preview_manual": "文件较大，点击刷新预览后生成。",
         "preview_loading": "正在生成预览…",
@@ -325,6 +328,11 @@ STRINGS = {
         "preview_empty_page": "暂无可显示页面",
         "preview_page": "第 {index}/{rendered} 页预览 · 共 {total} 页",
         "preview_background": "背景",
+        "preview_layout": "预览布局",
+        "preview_layout_hint": "自动：横版上下两页，竖版单页。仅影响预览，不改变导出。",
+        "preview_auto": "自动排版",
+        "preview_single": "单页",
+        "preview_pair": "上下双页",
         "details_title": "状态与日志",
         "advanced_settings": "高级设置",
         "advanced_expand": "展开高级设置",
@@ -483,6 +491,7 @@ STRINGS = {
         "preview_title": "Preview",
         "preview_note": "Only the first few pages are rendered for visual review; video playback is not shown.",
         "preview_waiting": "Select a file on the left to generate a preview.",
+        "preview_samples": "Watermark samples on white and black. Select a file to preview it.",
         "preview_thumbnails_empty": "Select a file to show page thumbnails",
         "preview_manual": "Large file. Click Refresh to generate the preview.",
         "preview_loading": "Generating preview…",
@@ -495,6 +504,11 @@ STRINGS = {
         "preview_empty_page": "No preview page available",
         "preview_page": "Preview page {index}/{rendered} · total slides {total}",
         "preview_background": "Bg",
+        "preview_layout": "Preview layout",
+        "preview_layout_hint": "Auto stacks landscape pages and shows portrait pages individually. Export is unchanged.",
+        "preview_auto": "Auto",
+        "preview_single": "Single",
+        "preview_pair": "Two pages",
         "details_title": "Status & Log",
         "advanced_settings": "Advanced",
         "advanced_expand": "Show advanced settings",
@@ -870,7 +884,11 @@ class PreviewCanvas(QLabel):
         painter.fillRect(page_rect, QColor(theme["bg"]))
 
         # Keep the sample neutral: the watermark itself is the content.
-        painter.setPen(QColor(theme["panel_soft"]))
+        painter.setPen(
+            QColor(
+                theme["muted"] if theme.get("key") == "black" else theme["panel_soft"]
+            )
+        )
         painter.drawRect(page_rect.adjusted(0, 0, -1, -1))
         painter.setPen(Qt.PenStyle.NoPen)
         for index, key in enumerate(("muted", "panel_soft", "panel_soft")):
@@ -2157,14 +2175,25 @@ class MainWindow(QMainWindow):
         preview_context_layout = QHBoxLayout(preview_context)
         preview_context_layout.setContentsMargins(0, 0, 0, 0)
         preview_context_layout.setSpacing(8)
-        preview_title = QLabel(self.text["preview_title"])
-        preview_title.setObjectName("sectionTitle")
-        preview_context_layout.addWidget(preview_title)
-        preview_theme_label = QLabel(self.text["preview_background"])
-        preview_theme_label.setObjectName("fieldLabel")
-        preview_context_layout.addSpacing(8)
-        preview_context_layout.addWidget(preview_theme_label)
+        self.preview_title = QLabel(self.text["preview_title"])
+        self.preview_title.setObjectName("sectionTitle")
+        preview_context_layout.addWidget(self.preview_title)
+        self.preview_layout_select = CleanComboBox()
+        self.preview_layout_select.setView(QListView())
+        self.preview_layout_select.view().setObjectName("comboPopup")
+        for mode in ("auto", "single", "pair"):
+            self.preview_layout_select.addItem(self.text[f"preview_{mode}"], mode)
+        self.preview_layout_select.setAccessibleName(self.text["preview_layout"])
+        self.preview_layout_select.setToolTip(self.text["preview_layout_hint"])
+        self.preview_layout_select.setFixedWidth(112 if self.language == "zh" else 128)
+        self.preview_layout_select.currentIndexChanged.connect(
+            self.refresh_preview_layout
+        )
+        preview_context_layout.addWidget(self.preview_layout_select)
         self.preview_background_select = CleanComboBox()
+        self.preview_background_select.setAccessibleName(
+            self.text["preview_background"]
+        )
         self.preview_background_select.setView(QListView())
         self.preview_background_select.view().setObjectName("comboPopup")
         for theme in PREVIEW_BACKGROUND_THEMES:
@@ -2173,7 +2202,7 @@ class MainWindow(QMainWindow):
             len(PREVIEW_BACKGROUND_THEMES) - 1
         )
         self.preview_background_select.setMinimumHeight(30)
-        self.preview_background_select.setFixedWidth(114)
+        self.preview_background_select.setFixedWidth(96)
         self.preview_background_select.currentIndexChanged.connect(
             self.refresh_sample_preview_if_needed
         )
@@ -2445,6 +2474,7 @@ class MainWindow(QMainWindow):
             self.font_fix_button,
             self.install_libreoffice_button,
             self.preview_background_select,
+            self.preview_layout_select,
             self.original_preview_button,
             self.rendered_preview_button,
             self.preview_prev_button,
@@ -4247,13 +4277,23 @@ class MainWindow(QMainWindow):
         self._show_sample_preview(message)
 
     def _show_sample_preview(self, message: str) -> None:
+        single = self.preview_layout_select.currentData() == "single"
+        if not single and message == self.text["preview_waiting"]:
+            message = self.text["preview_samples"]
         self.sample_caption.setText(message)
         self.sample_caption.show()
         self.preview_actions_widget.setVisible(bool(self.input_paths))
+        self.preview_background_select.setVisible(single)
+        options = self.sample_watermark_options()
         self.preview_image_label.clear_preview(
-            "", self.sample_watermark_options(), self.sample_preview_theme()
+            "",
+            options,
+            self.sample_preview_theme() if single else SAMPLE_THEMES["white"],
         )
-        self.preview_image_label_secondary.hide()
+        self.preview_image_label_secondary.clear_preview(
+            "", options, SAMPLE_THEMES["black"]
+        )
+        self.preview_image_label_secondary.setVisible(not single)
         self.preview_thumbnail_list.setVisible(bool(self.input_paths))
         self.update_preview_geometry()
 
@@ -4268,6 +4308,12 @@ class MainWindow(QMainWindow):
         self._show_sample_preview(message)
         self.update_preview_buttons()
 
+    def refresh_preview_layout(self) -> None:
+        if self.current_preview is None:
+            self._show_sample_preview(self.preview_page_label.text())
+        else:
+            self.update_preview_display()
+
     def set_preview_mode(self, mode: str) -> None:
         self.preview_mode = mode
         self.original_preview_button.setChecked(mode == "original")
@@ -4277,13 +4323,20 @@ class MainWindow(QMainWindow):
     def change_preview_page(self, delta: int) -> None:
         if self.current_preview is None:
             return
-        page_count = len(self.current_preview.original_paths)
-        if page_count <= 0:
-            return
-        step = self.preview_group_size()
-        self.current_preview_page = max(
-            0, min(page_count - 1, self.current_preview_page + (delta * step))
-        )
+        if delta < 0:
+            # Reconstruct the preceding group: a portrait page may follow a pair.
+            start = 0
+            while start < self.current_preview_page:
+                following = start + self.preview_group_size(start)
+                if following >= self.current_preview_page:
+                    break
+                start = following
+            self.current_preview_page = start
+        else:
+            next_page = self.current_preview_page + self.preview_group_size()
+            if next_page >= len(self.preview_paths_for_mode()):
+                return
+            self.current_preview_page = next_page
         self.update_preview_display()
 
     def select_preview_page(self, page_index: int) -> None:
@@ -4319,9 +4372,7 @@ class MainWindow(QMainWindow):
         self.preview_thumbnail_list.show()
 
     def update_preview_buttons(self) -> None:
-        page_count = (
-            len(self.current_preview.original_paths) if self.current_preview else 0
-        )
+        page_count = len(self.preview_paths_for_mode())
         has_preview = page_count > 0
         step = self.preview_group_size()
         self.preview_prev_button.show()
@@ -4342,18 +4393,16 @@ class MainWindow(QMainWindow):
             else self.current_preview.preview_paths
         )
 
-    def preview_group_size(self) -> int:
+    def preview_group_size(self, page_index: int | None = None) -> int:
         paths = self.preview_paths_for_mode()
-        if not paths:
+        if page_index is None:
+            page_index = self.current_preview_page
+        mode = self.preview_layout_select.currentData()
+        if mode == "single" or page_index + 1 >= len(paths):
             return 1
-        page_index = min(self.current_preview_page, len(paths) - 1)
-        pixmap = QPixmap(str(paths[page_index]))
-        if not pixmap.isNull() and pixmap.height() > pixmap.width():
-            return 1
-        next_index = page_index + 1
-        if next_index < len(paths):
-            next_pixmap = QPixmap(str(paths[next_index]))
-            if not next_pixmap.isNull() and next_pixmap.height() > next_pixmap.width():
+        for path in paths[page_index : page_index + 2]:
+            size = QImageReader(str(path)).size()
+            if size.isEmpty() or (mode == "auto" and size.height() > size.width()):
                 return 1
         return 2
 
@@ -4372,6 +4421,7 @@ class MainWindow(QMainWindow):
             self.clear_preview(self.text["preview_empty_page"])
             return
         self.sample_caption.hide()
+        self.preview_background_select.hide()
         self.preview_actions_widget.show()
         self.preview_image_label.set_preview_pixmap(pixmap)
         next_index = page_index + 1
@@ -4955,8 +5005,10 @@ class MainWindow(QMainWindow):
         parent = getattr(self, "preview_scroll_area", None)
         parent_width = parent.viewport().width() if parent is not None else 0
         parent_height = parent.viewport().height() if parent is not None else 0
-        preferred_width = PreviewCanvas.PREFERRED_WIDTH
-        width = preferred_width
+        self.preview_title.setVisible(
+            self.preview_background_select.isHidden() or parent_width >= 330
+        )
+        page_height = None
         page_count = 1 if self.preview_image_label_secondary.isHidden() else 2
         if parent_width > 0 and parent_height > 0:
             page_spacing = self.preview_pages_layout.spacing() * (page_count - 1)
@@ -4966,18 +5018,19 @@ class MainWindow(QMainWindow):
                     + self.preview_pages_layout.spacing()
                 )
             page_height = max(1, (parent_height - page_spacing - 16) // page_count)
-            width_for_height = int(
-                page_height * self.preview_image_label.current_aspect_ratio()
-            )
-            width = min(parent_width - 12, width_for_height)
-        minimum_width = 300 if page_count == 1 else 220
-        if parent_width > 12:
-            minimum_width = min(minimum_width, parent_width - 12)
-        width = max(minimum_width, width)
         for preview in (
             self.preview_image_label,
             self.preview_image_label_secondary,
         ):
+            width = PreviewCanvas.PREFERRED_WIDTH
+            if page_height is not None:
+                width = max(
+                    1,
+                    min(
+                        parent_width - 12,
+                        int(page_height * preview.current_aspect_ratio()),
+                    ),
+                )
             preview.setFixedWidth(width)
             target_height = max(100, preview.heightForWidth(width))
             preview.setFixedHeight(target_height)
