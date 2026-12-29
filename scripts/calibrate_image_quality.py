@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from pptx_tools.runtime_paths import checked_local_path  # noqa: E402
 from pptx_video_compactor import (  # noqa: E402
     classify_image_content,
     measure_media_ssim,
@@ -55,7 +56,16 @@ def sweep(image_path: Path, work: Path) -> list[dict]:
 
 
 def main() -> None:
-    out_md = Path(sys.argv[1])
+    if len(sys.argv) < 3:
+        raise SystemExit(
+            "Usage: calibrate_image_quality.py NEW_REPORT.md INPUT.pptx ..."
+        )
+    try:
+        out_md = checked_local_path(Path(sys.argv[1]).absolute())
+    except ValueError as exc:
+        raise SystemExit("Use a local report path without '..'") from exc
+    if out_md.suffix.lower() != ".md":
+        raise SystemExit("Choose a new Markdown (.md) report")
     pptx_paths = [Path(p) for p in sys.argv[2:]]
     all_rows: list[dict] = []
     for pptx in pptx_paths:
@@ -88,7 +98,11 @@ def main() -> None:
                 f"| {row['w']}x{row['h']} | {s['quality']} | {s['ssim']} "
                 f"| {s['ratio']} |"
             )
-    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        with out_md.open("x", encoding="utf-8") as report:
+            report.write("\n".join(lines) + "\n")
+    except FileExistsError as exc:
+        raise SystemExit("Report already exists; choose a new filename") from exc
     print(json.dumps({"images": len(all_rows), "rows": len(all_rows) * len(QUALITIES)}))
 
 

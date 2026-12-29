@@ -27,6 +27,10 @@ Keep changes focused and reuse the existing architecture. A behavior change need
 
 变更应聚焦并遵循现有架构。行为修改必须包含回归测试和同步文档；新增运行时依赖时，需说明标准库和现有依赖为何不足。
 
+For optional JPEG calibration, run `python scripts/calibrate_image_quality.py new-report.md sample.pptx`. Choose a new local `.md` path without `..`. Existing files are never overwritten. Keep reports containing document names out of Git.
+
+可用上述命令校准 JPEG 质量。请指定不含 `..` 的本地新 `.md` 路径。脚本不会覆盖已有文件；报告含文档名，请勿提交。
+
 ## Pull requests / Pull Request 要求
 
 - Describe the user-visible problem and the chosen behavior.
