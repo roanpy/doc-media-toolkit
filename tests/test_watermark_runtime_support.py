@@ -108,6 +108,7 @@ class RuntimeOverrideTest(unittest.TestCase):
             share,
             PureWindowsPath(r"\\?\C:\tools\ffmpeg.exe"),
             PureWindowsPath(r"C:\tools\binary:ffmpeg.exe"),
+            PureWindowsPath(r"C:\NUL.log\ffmpeg.exe"),
             PureWindowsPath(r"C:\tools\.. \ffmpeg.exe"),
             PureWindowsPath(r"C:ffmpeg.exe"),
         ):
