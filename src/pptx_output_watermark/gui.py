@@ -30,7 +30,6 @@ from PySide6.QtGui import (
     QFont,
     QFontDatabase,
     QIcon,
-    QKeyEvent,
     QPainter,
     QPixmap,
 )
@@ -69,12 +68,15 @@ from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
-    paint_empty_queue,
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
+)
+from pptx_tools.ui_widgets import (
+    ElidedLabel,
+    FileListWidget as _SharedFileListWidget,
 )
 from pptx_video_compactor import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
@@ -706,53 +708,12 @@ class PreviewSource:
     total_pages: int
 
 
-class FileListWidget(QListWidget):
-    filesDropped = Signal(list)
-    deletePressed = Signal()
-
+class FileListWidget(_SharedFileListWidget):
     def __init__(self, *, can_drop: Callable[[], bool]) -> None:
-        super().__init__()
-        self.can_drop = can_drop
-        self._empty_message = ""
-        self._empty_hint = ""
-        self.setAcceptDrops(True)
-        self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-    def set_empty_state(self, message: str, hint: str = "") -> None:
-        self._empty_message = message
-        self._empty_hint = hint
-        self.viewport().update()
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if not self.can_drop():
-            event.ignore()
-            return
-        accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
-
-    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        if not self.can_drop():
-            event.ignore()
-            return
-        paths = accept_file_drop(event, SUPPORTED_WATERMARK_INPUT_EXTENSIONS)
-        if paths:
-            self.filesDropped.emit(paths)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.deletePressed.emit()
-            return
-        super().keyPressEvent(event)
-
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        if self.count() != 0 or not self._empty_message:
-            return
-
-        paint_empty_queue(self.viewport(), self._empty_message, self._empty_hint)
+        super().__init__(
+            can_drop=can_drop,
+            allowed_suffixes=SUPPORTED_WATERMARK_INPUT_EXTENSIONS,
+        )
 
 
 class WatermarkImageDropButton(QPushButton):
@@ -774,31 +735,7 @@ class WatermarkImageDropButton(QPushButton):
             self.fileDropped.emit(paths[0])
 
 
-class ElidedLabel(QLabel):
-    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.full_text = text
-        QLabel.setText(self, text)
-
-    def setText(self, text: str) -> None:  # noqa: N802
-        self.set_full_text(text)
-
-    def set_full_text(self, text: str) -> None:
-        self.full_text = text
-        self.update_elide()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().resizeEvent(event)
-        self.update_elide()
-
-    def update_elide(self) -> None:
-        width = max(20, self.width())
-        QLabel.setText(
-            self,
-            self.fontMetrics().elidedText(
-                self.full_text, Qt.TextElideMode.ElideMiddle, width
-            ),
-        )
+# ElidedLabel is imported from pptx_tools.ui_widgets above.
 
 
 class PreviewCanvas(QLabel):
@@ -2539,9 +2476,9 @@ class MainWindow(QMainWindow):
                 font-size: 13px;
             }
             QFrame#headerCard, QFrame#sideCard, QFrame#detailsCard, QFrame#queueCard, QFrame#leftCard, QFrame#previewCard, QFrame#rightCard {
-                background: #121a24;
-                border: 1px solid #273244;
-                border-radius: 12px;
+                background: @surface;
+                border: 1px solid @border;
+                border-radius: 10px;
             }
             QFrame#softDivider {
                 color: #273244;
@@ -2605,12 +2542,12 @@ class MainWindow(QMainWindow):
                 padding: 0;
             }
             QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-                background: #0f1720;
-                color: #f8fafc;
-                border: 1px solid #334155;
-                border-radius: 10px;
+                background: @surfaceRaised;
+                color: @textPrimary;
+                border: 1px solid @border;
+                border-radius: 8px;
                 padding: 0 26px 0 12px;
-                selection-background-color: #f97316;
+                selection-background-color: @selection;
                 selection-color: #ffffff;
                 font-size: 13px;
                 font-weight: 600;
@@ -2659,38 +2596,39 @@ class MainWindow(QMainWindow):
             }
             QListView#comboPopup::item:selected { background: #243244; }
             QPushButton {
-                background: #18212d;
-                color: #f8fafc;
-                border: 1px solid #334155;
-                border-radius: 12px;
+                background: @surfaceInset;
+                color: @textPrimary;
+                border: 1px solid @border;
+                border-radius: 8px;
                 padding: 6px 12px;
                 min-width: 72px;
                 font-size: 13px;
                 font-weight: 600;
             }
-            QPushButton:hover { background: #202b39; }
+            QPushButton:hover { background: @surfaceHover; border-color: @borderStrong; }
             QPushButton:disabled {
-                background: #334155;
-                color: #94a3b8;
+                background: @disabledBg;
+                color: @disabledText;
+                border-color: transparent;
             }
             QPushButton#primaryButton {
-                background: #f97316;
-                border: 1px solid #fb923c;
+                background: @accent;
+                border: 1px solid @accent;
                 color: #ffffff;
                 min-width: 102px;
                 max-width: 102px;
             }
             QPushButton#primaryButton:disabled {
-                background: #334155;
-                border: 1px solid #475569;
-                color: #94a3b8;
+                background: @disabledBg;
+                border: 1px solid transparent;
+                color: @disabledText;
             }
-            QPushButton#primaryButton:hover { background: #ea580c; }
+            QPushButton#primaryButton:hover { background: @accentHover; border-color: @accentHover; }
             QPushButton#primaryButton[mode="stop"] {
-                background: #dc2626;
-                border: 1px solid #ef4444;
+                background: @dangerBg;
+                border: 1px solid @dangerBorder;
             }
-            QPushButton#primaryButton[mode="stop"]:hover { background: #b91c1c; }
+            QPushButton#primaryButton[mode="stop"]:hover { background: @dangerHover; }
             QPushButton#secondaryButton {
                 min-width: 0;
                 padding: 8px 12px;
@@ -2756,38 +2694,38 @@ class MainWindow(QMainWindow):
                 border-radius: 12px;
             }
             QPushButton#toggleButton {
-                background: #18212d;
-                color: #94a3b8;
-                border: 1px solid #334155;
-                border-radius: 10px;
+                background: @surfaceInset;
+                color: @textMuted;
+                border: 1px solid @border;
+                border-radius: 8px;
                 padding: 0 8px;
                 min-width: 0;
                 font-size: 13px;
                 font-weight: 700;
             }
             QPushButton#toggleButton[active="true"] {
-                background: #233c50;
-                color: #edf6ff;
-                border: 1px solid #537795;
+                background: @selection;
+                color: #ffffff;
+                border: 1px solid @selection;
             }
             QPushButton#toggleButton[active="false"] {
-                background: #1e293b;
-                color: #dbe4f0;
-                border: 1px solid #475569;
+                background: @surfaceInset;
+                color: @textSecondary;
+                border: 1px solid @borderStrong;
             }
             QPushButton#toggleButton[active="false"]:hover {
-                background: #243244;
-                border: 1px solid #64748b;
+                background: @surfaceHover;
+                border: 1px solid @textMuted;
             }
             QPushButton#toggleButton:disabled {
-                background: #334155;
-                color: #94a3b8;
-                border: 1px solid #475569;
+                background: @disabledBg;
+                color: @disabledText;
+                border: 1px solid transparent;
             }
             QPushButton#segmentButton {
-                background: #0f1720;
-                color: #94a3b8;
-                border: 1px solid #334155;
+                background: @surfaceInset;
+                color: @textMuted;
+                border: 1px solid @border;
                 border-radius: 0;
                 padding: 0 3px;
                 min-width: 0;
@@ -2796,17 +2734,17 @@ class MainWindow(QMainWindow):
                 font-weight: 700;
             }
             QPushButton#segmentButton[side="left"] {
-                border-top-left-radius: 10px;
-                border-bottom-left-radius: 10px;
+                border-top-left-radius: 8px;
+                border-bottom-left-radius: 8px;
             }
             QPushButton#segmentButton[side="right"] {
-                border-top-right-radius: 10px;
-                border-bottom-right-radius: 10px;
+                border-top-right-radius: 8px;
+                border-bottom-right-radius: 8px;
             }
             QPushButton#segmentButton:checked {
-                background: #243244;
-                color: #f8fafc;
-                border: 1px solid #475569;
+                background: @selection;
+                color: #ffffff;
+                border: 1px solid @selection;
             }
             QPushButton#helpIconButton {
                 color: #cbd5e1;
@@ -3025,10 +2963,10 @@ class MainWindow(QMainWindow):
             QLabel#sectionTitle { font-size: 13px; }
             QLabel#eyebrow, QLabel#subtitle, QLabel#currentFile,
             QLabel#compactMeta, QLabel#fileMeta, QLabel#fileState,
-            QLabel#selectionSummary, QLabel#subtleNote,
-            QPushButton#logShelf, QPushButton#disclosureButton {
-                font-size: 11px;
+            QLabel#selectionSummary, QPushButton#disclosureButton {
+                font-size: 12px;
             }
+            QLabel#subtleNote, QPushButton#logShelf { font-size: 11px; }
             """
             + SHARED_MAIN_QSS,
         )

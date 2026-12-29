@@ -36,7 +36,7 @@ def _macos_preferred_language() -> str:
 
 
 def detect_language(environment_variable: str) -> str:
-    """Return the explicit override, otherwise the system UI language.
+    """Return the explicit override, saved preference, or system UI language.
 
     The application currently ships Simplified Chinese and English.  Any
     unsupported system locale intentionally falls back to English.
@@ -47,6 +47,23 @@ def detect_language(environment_variable: str) -> str:
         return "zh"
     if override.startswith("en"):
         return "en"
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.instance() is not None:
+            from pptx_tools.preferences import toolkit_settings
+
+            saved = (
+                str(toolkit_settings().value("ui/language", "", str) or "")
+                .strip()
+                .lower()
+            )
+            if saved.startswith("zh"):
+                return "zh"
+            if saved.startswith("en"):
+                return "en"
+    except Exception:
+        pass
     system_locale = (
         (_macos_preferred_language() or QLocale.system().name()).strip().lower()
     )
