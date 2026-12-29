@@ -6,56 +6,54 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pptx_tools.runtime_paths import executable_override
+
 from .process_utils import hidden_console_kwargs, run_process, subprocess_text_kwargs
 
 
-def _binary_name(name: str) -> str:
+def find_media_binary(
+    name: str,
+    roots: list[Path],
+    override_keys: tuple[str, ...],
+    *,
+    strict: bool = False,
+) -> str | None:
+    """Prefer explicit overrides, then bundled tools, then system PATH."""
+    for key in override_keys:
+        if not os.environ.get(key, "").strip():
+            continue
+        override = executable_override(key)
+        if override is not None:
+            return str(override.resolve())
+        if strict:
+            raise SystemExit(f"{key} must point to an absolute executable file")
+        break
+
+    filename = name
     if sys.platform == "win32" and not name.lower().endswith(".exe"):
-        return f"{name}.exe"
-    return name
+        filename += ".exe"
+    for root in dict.fromkeys(roots):
+        for directory in (
+            root,
+            root / "assets/bin",
+            root / "assets/tools",
+            root / "tools",
+        ):
+            candidate = directory / filename
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return shutil.which(filename) or shutil.which(name)
 
 
 def resolve_binary(name: str) -> str | None:
-    binary_name = _binary_name(name)
-    override = ""
-    for env_name in (
-        f"PPTX_TOOLS_{name.upper()}",
-        f"PPTX_OUTPUT_WATERMARK_{name.upper()}",
-    ):
-        override = os.environ.get(env_name, "").strip()
-        if override:
-            break
-    candidates: list[Path] = []
-    if override:
-        candidates.append(Path(override).expanduser())
-
-    bundle_roots = [
-        Path(sys.executable).resolve().parent,
-        Path(__file__).resolve().parents[2],
-    ]
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        bundle_roots.insert(0, Path(meipass))
-    for root in bundle_roots:
-        candidates.extend(
-            [
-                root / binary_name,
-                root / "assets" / "bin" / binary_name,
-                root / "assets" / "tools" / binary_name,
-                root / "tools" / binary_name,
-            ]
-        )
-
-    seen: set[str] = set()
-    for candidate in candidates:
-        resolved = str(candidate)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if candidate.exists():
-            return str(candidate)
-
-    return shutil.which(binary_name) or shutil.which(name)
+    roots = [Path(sys.executable).resolve().parent, Path(__file__).resolve().parents[2]]
+    if meipass := getattr(sys, "_MEIPASS", None):
+        roots.insert(0, Path(meipass))
+    return find_media_binary(
+        name,
+        roots,
+        (f"PPTX_TOOLS_{name.upper()}", f"PPTX_OUTPUT_WATERMARK_{name.upper()}"),
+    )
 
 
 def ensure_binary(name: str) -> str:

@@ -12,6 +12,7 @@ from pptx_tools.app_logging import (
     LOGGER_NAMES,
     app_dir_name,
     configure_app_logging,
+    log_directory,
     write_ai_audit_event,
 )
 
@@ -28,7 +29,7 @@ class AppLoggingTest(unittest.TestCase):
                 write_ai_audit_event(
                     media_kind="image",
                     target_id="asset-1",
-                    provider="https://example.test/v1",
+                    provider="https://demo@example.test:8080/v1?query=example",
                     model="model",
                     vision_enabled=False,
                     applied_fields=["名称"],
@@ -39,6 +40,38 @@ class AppLoggingTest(unittest.TestCase):
             )
             self.assertEqual(record["target_id"], "asset-1")
             self.assertNotIn("api_key", record)
+            self.assertEqual(record["provider"], "example.test")
+
+    def test_relative_state_root_does_not_use_working_directory(self):
+        with (
+            patch("pptx_tools.app_logging.sys.platform", "linux"),
+            patch.dict(
+                os.environ, {"XDG_STATE_HOME": "relative", "LOCALAPPDATA": "relative"}
+            ),
+        ):
+            self.assertTrue(log_directory().is_absolute())
+
+    def test_audit_does_not_append_to_linked_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            outside = directory / "other.log"
+            outside.write_text("unrelated", encoding="utf-8")
+            path = directory / "ai-audit.jsonl"
+            path.hardlink_to(outside)
+            with (
+                patch("pptx_tools.app_logging.log_directory", return_value=directory),
+                self.assertLogs("pptx_tools", level="WARNING"),
+            ):
+                write_ai_audit_event(
+                    media_kind="video",
+                    target_id="sample",
+                    provider="custom",
+                    model="demo",
+                    vision_enabled=False,
+                    applied_fields=[],
+                    merge_group_count=0,
+                )
+            self.assertEqual(outside.read_text(encoding="utf-8"), "unrelated")
 
     def test_all_tool_logs_are_written_to_rotating_log(self) -> None:
         snapshots = {

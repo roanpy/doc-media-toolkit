@@ -41,6 +41,7 @@ from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
     OperationWorker,
     connect_library_filter,
+    reset_library_filter,
 )
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.file_drop import accept_file_drop
@@ -441,9 +442,7 @@ class MainWindow(QMainWindow):
         configure_ui_font(QApplication.instance())
         self.project: ImageProject | None = None
         self._manifest_sig: tuple[int, int, int] | None = None
-        self._health_cache_key: tuple[int, int, int, int] | None = None
-        self._health_counts_cache: dict[str, int] = {}
-        self._health_map_cache: dict[str, dict[str, bool]] = {}
+        self._filter_rows: list[tuple[QTreeWidgetItem, str, dict[str, bool]]] = []
         self._preview_cache: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
         self.pending_paths: list[Path] = []
         self.worker_thread: QThread | None = None
@@ -604,7 +603,7 @@ class MainWindow(QMainWindow):
         connect_library_filter(
             self.library_filter_input,
             lambda: len(self.project.assets()) if self.project else 0,
-            lambda: self.refresh_views(recompute_health=False),
+            self._apply_library_filter,
         )
         filter_row.addWidget(QLabel(tr("查找")))
         filter_row.addWidget(self.library_filter_input)
@@ -844,11 +843,10 @@ class MainWindow(QMainWindow):
         try:
             self.project.reload()
             self._manifest_sig = _image_manifest_signature(self.project.root)
-            self._health_cache_key = None
         except Exception as exc:
             self.status_label.setText(f"{tr('状态与日志 · 重新载入失败：')}{exc}")
             return
-        self.refresh_views(recompute_health=True)
+        self.refresh_views()
 
     def on_settings_changed(self) -> None:
         self._sync_actions()
@@ -880,7 +878,10 @@ class MainWindow(QMainWindow):
     def _set_project(self, project: ImageProject) -> None:
         self.project = project
         self._manifest_sig = _image_manifest_signature(project.root)
-        self._health_cache_key = None
+        reset_library_filter(self.library_filter_input, self.health_filter_combo)
+        self.health_filter = "all"
+        self.health_filter_buttons["all"].setChecked(True)
+        self.tree.setCurrentItem(None)
         self._preview_cache.clear()
         toolkit_settings().setValue("image_manager/last_project", str(project.root))
         self.project_path.setText(
@@ -896,13 +897,12 @@ class MainWindow(QMainWindow):
                 tr("图片库已恢复"),
                 tr("当前清单不可读，已从最近有效备份恢复。建议立即执行“库体检”。"),
             )
-        self.refresh_views(recompute_health=True)
+        self.refresh_views()
 
     def _minimum_size_changed(self, key: str, value: int) -> None:
         toolkit_settings().setValue(key, value)
         if self.project is not None:
-            self._health_cache_key = None
-            self.refresh_views(recompute_health=True)
+            self.refresh_views()
 
     def choose_import(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -1031,10 +1031,11 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self._sync_actions()
 
-    def refresh_views(self, *, recompute_health: bool = True) -> None:
+    def refresh_views(self) -> None:
         selected_id = self.selected_asset_id()
         self.tree.setUpdatesEnabled(False)
         try:
+            self._filter_rows.clear()
             self.tree.clear()
             if self.project is None:
                 for index, (key, button) in enumerate(
@@ -1055,24 +1056,10 @@ class MainWindow(QMainWindow):
                 self._sync_actions()
                 self.refresh_detail()
                 return
-            min_w = self.min_width_spin.value()
-            min_h = self.min_height_spin.value()
-            cache_key = (
-                int(self.project._revision),
-                len(self.project.assets()),
-                min_w,
-                min_h,
+            counts, health_map = self.project.health_snapshot(
+                min_width=self.min_width_spin.value(),
+                min_height=self.min_height_spin.value(),
             )
-            if recompute_health or self._health_cache_key != cache_key:
-                counts, health_map = self.project.health_snapshot(
-                    min_width=min_w,
-                    min_height=min_h,
-                )
-                self._health_counts_cache = counts
-                self._health_map_cache = health_map
-                self._health_cache_key = cache_key
-            counts = self._health_counts_cache
-            health_map = self._health_map_cache
             for index, (key, button) in enumerate(self.health_filter_buttons.items()):
                 button.setText(f"{_health_filter_title(key)} {counts[key]}")
                 self.health_filter_combo.setItemText(
@@ -1086,9 +1073,7 @@ class MainWindow(QMainWindow):
                 f"{tr('当前待清理 ')}{len(pending)}{tr(' 个文件，')}"
                 + f"{format_user_file_size(pending_size)}{tr('；可还原或手动永久清空。')}"
             )
-            needle = self.library_filter_input.text().strip().casefold()
             right_align = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            rows = []
             selected_item: QTreeWidgetItem | None = None
             for asset in sorted(
                 self.project.assets(), key=lambda item: item["name"].casefold()
@@ -1105,11 +1090,6 @@ class MainWindow(QMainWindow):
                         str(asset.get("sha256") or ""),
                     )
                 ).casefold()
-                if needle and needle not in searchable:
-                    continue
-                health = health_map.get(asset["id"]) or {}
-                if self.health_filter != "all" and not health.get(self.health_filter):
-                    continue
                 candidate_count = (
                     str(len(self.project.similar_candidates(asset["id"])))
                     if asset["id"] == selected_id
@@ -1131,15 +1111,38 @@ class MainWindow(QMainWindow):
                     item.setTextAlignment(num_col, right_align)
                 for col in range(self.tree.columnCount()):
                     item.setToolTip(col, item.text(col))
-                rows.append(item)
+                self._filter_rows.append(
+                    (item, searchable, health_map.get(asset["id"], {}))
+                )
                 if asset["id"] == selected_id:
                     selected_item = item
-            self.tree.addTopLevelItems(rows)
+            self.tree.addTopLevelItems([row for row, _, _ in self._filter_rows])
             if selected_item is not None:
                 self.tree.setCurrentItem(selected_item)
         finally:
             self.tree.setUpdatesEnabled(True)
-        visible_assets = self.tree.topLevelItemCount()
+        self._apply_library_filter()
+        self.refresh_detail()
+
+    def _apply_library_filter(self) -> None:
+        if self.project is None:
+            return
+        needle = self.library_filter_input.text().strip().casefold()
+        visible_assets = 0
+        self.tree.setUpdatesEnabled(False)
+        try:
+            for row, searchable, health in self._filter_rows:
+                visible = needle in searchable and (
+                    self.health_filter == "all" or health.get(self.health_filter, False)
+                )
+                if row.isHidden() == visible:
+                    row.setHidden(not visible)
+                visible_assets += visible
+            current = self.tree.currentItem()
+            if current is not None and current.isHidden():
+                self.tree.setCurrentItem(None)
+        finally:
+            self.tree.setUpdatesEnabled(True)
         self.tree.setVisible(visible_assets > 0)
         self.detail_drawer.setVisible(visible_assets > 0)
         self.library_empty.setVisible(visible_assets == 0)
@@ -1149,8 +1152,6 @@ class MainWindow(QMainWindow):
                 if needle or self.health_filter != "all"
                 else tr("图片库还是空的\n\n选择图片或文档后即可预览并入库")
             )
-        self._sync_actions()
-        self.refresh_detail()
 
     def selected_asset_id(self) -> str | None:
         item = self.tree.currentItem()
@@ -1233,7 +1234,7 @@ class MainWindow(QMainWindow):
             self.health_filter_combo.blockSignals(True)
             self.health_filter_combo.setCurrentIndex(index)
             self.health_filter_combo.blockSignals(False)
-        self.refresh_views(recompute_health=False)
+        self._apply_library_filter()
 
     def update_responsive_layout(self, width: int) -> None:
         compact = width < 1180

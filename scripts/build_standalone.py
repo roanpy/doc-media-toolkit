@@ -18,6 +18,9 @@ from packaging.markers import default_environment
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from pptx_tools.runtime_paths import absolute_env_path, executable_override  # noqa: E402
+
 
 BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit"
 EXPERIMENTAL_BUNDLE_IDENTIFIER = "com.roanpy.doc-media-toolkit.experimental"
@@ -218,27 +221,32 @@ def resolve_env_binary(name: str) -> Path | None:
         override = os.environ.get(env_name, "").strip()
         if not override:
             continue
-        candidate = Path(override).expanduser().resolve()
-        if candidate.exists():
-            return candidate
-        raise SystemExit(f"{env_name} points to a missing file: {candidate}")
+        candidate = executable_override(env_name)
+        if candidate is not None:
+            return candidate.resolve()
+        raise SystemExit(f"{env_name} must point to an absolute executable file")
     return None
 
 
 def find_chocolatey_real_binary(name: str) -> Path | None:
     if os.name != "nt":
         return None
-    choco_root = Path(os.environ.get("ChocolateyInstall", r"C:\ProgramData\chocolatey"))
+    choco_root = absolute_env_path("ChocolateyInstall") or Path(
+        r"C:\ProgramData\chocolatey"
+    )
     tools_root = choco_root / "lib" / name / "tools"
     exe_name = binary_name(name)
-    if not tools_root.exists():
+    if not tools_root.is_dir():
         return None
-    for candidate in tools_root.rglob(exe_name):
-        if candidate.parent.name.lower() == "bin":
-            return candidate.resolve()
-    for candidate in tools_root.rglob(exe_name):
-        return candidate.resolve()
-    return None
+    candidates = [
+        p
+        for p in tools_root.rglob(exe_name)
+        if p.is_file() and p.resolve().is_relative_to(tools_root.resolve())
+    ]
+    preferred = min(
+        candidates, key=lambda p: (p.parent.name.lower() != "bin", str(p)), default=None
+    )
+    return preferred.resolve() if preferred else None
 
 
 def resolve_binary(name: str) -> Path | None:
@@ -523,14 +531,14 @@ def resolve_libreoffice_root(explicit_root: Path | None = None) -> Path | None:
     candidates: list[Path] = []
     if explicit_root is not None:
         candidates.append(explicit_root.expanduser())
-    env_root = os.environ.get("PPTX_TOOLS_LIBREOFFICE_ROOT", "").strip()
+    env_root = absolute_env_path("PPTX_TOOLS_LIBREOFFICE_ROOT")
     if env_root:
-        candidates.append(Path(env_root).expanduser())
+        candidates.append(env_root)
     if sys.platform == "darwin":
         candidates.append(Path("/Applications/LibreOffice.app"))
     elif sys.platform == "win32":
         for env_name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            base = os.environ.get(env_name, "").strip()
+            base = absolute_env_path(env_name)
             if base:
                 candidates.extend(
                     [

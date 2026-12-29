@@ -68,7 +68,11 @@ from PySide6.QtWidgets import (
 )
 
 from pptx_output_watermark.process_utils import terminate_active_processes
-from pptx_tools.app_logging import configure_app_logging, log_directory
+from pptx_tools.app_logging import (
+    configure_app_logging,
+    log_directory,
+    prepare_log_directory,
+)
 from pptx_tools.appearance import (
     apply_sheet,
     semantic_color,
@@ -79,6 +83,7 @@ from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
     OperationWorker,
     connect_library_filter,
+    reset_library_filter,
 )
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.file_drop import accept_file_drop
@@ -2892,7 +2897,7 @@ class MainWindow(QMainWindow):
         finally:
             self.video_tree.setUpdatesEnabled(True)
         if selected_hidden:
-            self.video_tree.clearSelection()
+            self.video_tree.setCurrentItem(None)
         if total_families:
             self.video_tree.setVisible(visible_families > 0)
             self.library_empty.setVisible(visible_families == 0)
@@ -3132,12 +3137,18 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _resolve_project_root(root: Path) -> Path:
-        root = Path(root).expanduser().resolve()
-        if not (root / "video-project.json").is_file():
+        root = Path(root).expanduser()
+        if root.name == "video-project.json" and not root.is_dir():
+            root = root.parent
+        root = root.resolve()
+        if (
+            not (root / "video-project.json").is_file()
+            and not (root / "video-project.json.bak").is_file()
+        ):
             nested = [
                 manifest.parent
                 for manifest in root.glob("*/video-project.json")
-                if manifest.is_file()
+                if manifest.parent.resolve().parent == root and manifest.is_file()
             ]
             if len(nested) == 1:
                 root = nested[0]
@@ -3207,8 +3218,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("video_manager/last_project", str(self.project.root))
         self.settings.sync()
         self._close_detail_drawer()
-        self.library_filter_input.clear()
-        self.library_stat_buttons["all"].setChecked(True)
+        reset_library_filter(self.library_filter_input, self.attention_filter_combo)
+        self.video_tree.setCurrentItem(None)
         recovered = self.project.recovered_from_backup
         warning = tr("  ·  ⚠ 已从备份恢复") if recovered else ""
         project_path = str(self.project.root)
@@ -5170,8 +5181,11 @@ class MainWindow(QMainWindow):
             self.log_hide_timer.stop()
 
     def open_logs(self) -> None:
-        directory = log_directory()
-        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            directory = prepare_log_directory()
+        except OSError as exc:
+            self.show_error(str(exc))
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def show_error(self, message: str) -> None:

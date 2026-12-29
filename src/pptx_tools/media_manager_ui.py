@@ -5,13 +5,20 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
-from PySide6.QtWidgets import QLineEdit
+from PySide6.QtCore import QObject, QSignalBlocker, QTimer, Signal, Slot
+from PySide6.QtWidgets import QComboBox, QLineEdit
 
 from pptx_tools.ui_theme import SHARED_DIALOG_QSS, SHARED_MAIN_QSS
 
 
 LOGGER = logging.getLogger("pptx_tools.media_manager_ui")
+
+
+def reset_library_filter(field: QLineEdit, combo: QComboBox) -> None:
+    """Start a newly opened library unfiltered, without refreshing stale rows."""
+    with QSignalBlocker(field), QSignalBlocker(combo):
+        field.clear()
+        combo.setCurrentIndex(combo.findData("all"))
 
 
 def connect_library_filter(

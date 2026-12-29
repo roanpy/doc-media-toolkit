@@ -90,6 +90,79 @@ class RuntimeTempCleanupTest(unittest.TestCase):
             self.assertFalse(stale_dir.exists())
 
 
+class RuntimeOverrideTest(unittest.TestCase):
+    def test_windows_tool_paths_are_local_but_libraries_can_use_shares(self):
+        from pathlib import PureWindowsPath
+        from pptx_tools.runtime_paths import checked_local_path
+
+        share = PureWindowsPath(r"\\server\media\library")
+        self.assertEqual(checked_local_path(share, library=True).name, "library")
+        folder = PureWindowsPath(r"\\nas-1.local\共享 资料\视频")
+        self.assertEqual(checked_local_path(folder, library=True).name, "视频")
+        tool = PureWindowsPath(r"D:\Tools\ffmpeg.exe")
+        self.assertEqual(checked_local_path(tool).name, "ffmpeg.exe")
+        for anchor in (r"\\.\pipe", r"\\server\..", r"\\?\UNC\server\share"):
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                checked_local_path(PureWindowsPath(anchor) / "asset", library=True)
+        for path in (
+            share,
+            PureWindowsPath(r"\\?\C:\tools\ffmpeg.exe"),
+            PureWindowsPath(r"C:\tools\binary:ffmpeg.exe"),
+            PureWindowsPath(r"C:\NUL.log\ffmpeg.exe"),
+            PureWindowsPath(r"C:\tools\.. \ffmpeg.exe"),
+            PureWindowsPath(r"C:ffmpeg.exe"),
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                checked_local_path(path)
+
+    def test_overrides_must_be_absolute_executable_files(self):
+        from pptx_output_watermark.ffmpeg_runtime import find_media_binary
+        from pptx_tools.runtime_paths import executable_override
+        from pptx_video_compactor import resolve_binary
+        from scripts.build_standalone import resolve_env_binary
+
+        key = "PPTX_TOOLS_FFMPEG"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tool = root / "ffmpeg.exe"
+            tool.touch()
+            tool.chmod(0o700)
+            other = root / "unrelated.exe"
+            other.touch()
+            other.chmod(0o700)
+            for value in (
+                str(other),
+                ".",
+                "~/ffmpeg.exe",
+                str(root),
+                str(root / ".." / root.name / tool.name),
+            ):
+                with self.subTest(value=value), patch.dict(os.environ, {key: value}):
+                    self.assertIsNone(executable_override(key))
+                    with self.assertRaises(SystemExit):
+                        resolve_binary("ffmpeg")
+                    with self.assertRaises(SystemExit):
+                        resolve_env_binary("ffmpeg")
+                    with patch("shutil.which", return_value=None):
+                        self.assertIsNone(find_media_binary("ffmpeg", [], (key,)))
+            with patch.dict(os.environ, {key: str(tool)}):
+                self.assertEqual(resolve_binary("ffmpeg"), str(tool.resolve()))
+                self.assertEqual(resolve_env_binary("ffmpeg"), tool.resolve())
+                self.assertEqual(
+                    find_media_binary("ffmpeg", [], (key,)), str(tool.resolve())
+                )
+
+    def test_office_search_ignores_relative_overrides(self):
+        from pptx_output_watermark.libreoffice_runner import _soffice_candidates
+        from pptx_output_watermark.presentation_rendering import (
+            _wps_executable_candidates,
+        )
+
+        with patch.dict(os.environ, {"PPTX_TOOLS_SOFFICE": ".", "PPTX_TOOLS_WPS": "."}):
+            self.assertNotIn(".", _soffice_candidates())
+            self.assertNotIn(Path("."), _wps_executable_candidates())
+
+
 class MacDependencyStatusTest(unittest.TestCase):
     def test_keynote_permission_denied_is_reported(self) -> None:
         options = ExportOptions(input_path=Path("sample.pptx"), output_format="pdf")

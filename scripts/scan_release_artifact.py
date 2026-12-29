@@ -41,18 +41,37 @@ def _tree_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
+def _windows_program_data() -> Path | None:
+    """Ask Windows for FOLDERID_ProgramData, independent of process overrides."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from uuid import UUID
+
+    folder = UUID("62AB5D82-FDC1-4DC3-A9DD-070D1D495D97")
+    guid = (ctypes.c_ubyte * 16).from_buffer_copy(folder.bytes_le)
+    result = ctypes.c_wchar_p()
+    try:
+        status = ctypes.windll.shell32.SHGetKnownFolderPath(
+            ctypes.byref(guid), 0, None, ctypes.byref(result)
+        )
+        return Path(result.value) if status == 0 and result.value else None
+    finally:
+        if result:
+            ctypes.windll.ole32.CoTaskMemFree(result)
+
+
 def _find_defender() -> str | None:
-    direct = shutil.which("MpCmdRun.exe")
-    if direct:
-        return direct
-    program_data = os.environ.get("ProgramData")
-    if not program_data:
+    program_data = _windows_program_data()
+    if not program_data or not program_data.is_absolute():
         return None
-    root = Path(program_data) / "Microsoft" / "Windows Defender" / "Platform"
-    if not root.is_dir():
+    root = program_data / "Microsoft" / "Windows Defender" / "Platform"
+    if not root.is_dir() or not root.resolve().is_relative_to(program_data.resolve()):
         return None
-    candidates = sorted(root.glob("*/MpCmdRun.exe"), reverse=True)
-    return str(candidates[0]) if candidates else None
+    for candidate in sorted(root.glob("*/MpCmdRun.exe"), reverse=True):
+        if candidate.is_file() and candidate.resolve().is_relative_to(root.resolve()):
+            return str(candidate.resolve())
+    return None
 
 
 def find_scanner(explicit: str | None = None) -> tuple[str | None, str | None]:

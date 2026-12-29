@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from pptx_tools.runtime_paths import absolute_env_path, executable_override
+
 from .process_utils import run_process, subprocess_text_kwargs
 from .runtime_temp import create_runtime_temp_dir
 
@@ -58,9 +60,9 @@ def _bundled_soffice_candidates() -> list[str]:
 def _soffice_candidates() -> list[str]:
     candidates: list[str] = []
     for env_name in ("PPTX_TOOLS_SOFFICE", "PPTX_OUTPUT_WATERMARK_SOFFICE"):
-        override = os.environ.get(env_name, "").strip()
+        override = executable_override(env_name)
         if override:
-            candidates.append(override)
+            candidates.append(str(override))
             break
 
     candidates.extend(_bundled_soffice_candidates())
@@ -69,7 +71,7 @@ def _soffice_candidates() -> list[str]:
         candidates.append(SOFFICE_PATH)
     elif sys.platform == "win32":
         for env_name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            root = os.environ.get(env_name, "").strip()
+            root = absolute_env_path(env_name)
             if not root:
                 continue
             candidates.extend(
@@ -117,9 +119,9 @@ def resolve_soffice_path() -> str:
         if resolved in seen:
             continue
         seen.add(resolved)
-        if os.path.exists(resolved):
+        if os.path.isabs(resolved) and os.path.isfile(resolved):
             return resolved
-    return candidates[0] if candidates else SOFFICE_PATH
+    return next((path for path in candidates if os.path.isabs(path)), SOFFICE_PATH)
 
 
 def conversion_circuit_path() -> str:
@@ -263,7 +265,7 @@ def convert_file_to_dir(
     lock_timeout_seconds: int | None = None,
 ) -> subprocess.CompletedProcess | None:
     resolved_soffice = soffice_path or resolve_soffice_path()
-    if not os.path.exists(resolved_soffice):
+    if not os.path.isfile(resolved_soffice):
         return None
     args = [
         "--headless",

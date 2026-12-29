@@ -125,6 +125,10 @@ Notes:
   a distribution root are ignored. Distinct license or notice files that would
   collide at the same packaged filename are also rejected. A project license or
   NOTICE alone is insufficient.
+- Use absolute paths without `..` for external tool overrides. FFmpeg and
+  FFprobe overrides must be local executable files named for the expected
+  tool (e.g. `ffmpeg` or `ffmpeg.exe`), not directories or other programs. Leave them
+  unset to use automatic discovery.
 - For Windows tests without symlink creation rights, set
   `DMT_TEST_DISPOSABLE_LINKS=1`. In `<system temp>/dmt-test-disposable-links`
   (as reported by Python's `tempfile.gettempdir()`), create two disposable file
@@ -238,7 +242,9 @@ python scripts\scan_release_artifact.py `
 ```
 
 The malware helper uses an explicitly selected scanner, ClamAV, or Windows
-Defender (`MpCmdRun.exe`). If none is installed it returns `unavailable` and a
+Defender (`MpCmdRun.exe`). Automatic Defender discovery uses the Windows
+ProgramData known folder, not the process's `PATH` or `ProgramData` overrides.
+If no scanner is found it returns `unavailable` and a
 non-zero exit code; it never infers cleanliness from codesigning, Gatekeeper, or
 the absence of a scanner. A real public package therefore needs a clean report
 from a scanner on macOS and on Windows, plus the matching native inventory.
