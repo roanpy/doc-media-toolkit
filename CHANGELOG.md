@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### 0.2.5 desktop build
 
+- Keep safe compression results available for retry when library selection is cancelled or a different batch finishes.
 - Allow assessment after replacing a PPTX only while its session snapshot and report are available.
 - Remove stale forced-compression actions when queue entries are removed, reset or no longer have a safe output. Refresh the result list when changing compression history preferences.
 - Distinguish PDFs skipped because of an existing compression marker (`already_compressed`) from inputs that meet the requested size.

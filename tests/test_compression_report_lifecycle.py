@@ -144,6 +144,45 @@ class ReportLifecycleTest(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b"original")
             self.assertEqual(report.read_text(), "original report")
 
+    def test_forced_retry_keeps_safe_result_until_job_starts(self):
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, other = root / "deck.pptx", root / "other.pptx"
+            safe = root / "deck.safe.pptx"
+            for path in (source, other, safe):
+                path.touch()
+            window.target_input.setText("8")
+            window.archive_mode_select.setCurrentIndex(
+                window.archive_mode_select.findData("original")
+            )
+            window.set_files([source, other])
+            window.file_statuses[source] = "done"
+            window.output_paths[source] = safe
+            window._set_forced_candidates([source])
+            with (
+                patch.object(window, "show_dialog", return_value="forced"),
+                patch.object(
+                    window, "configured_video_library_root", return_value=None
+                ),
+                patch.object(
+                    window, "choose_archive_library", return_value=None
+                ) as choose,
+            ):
+                window.run_forced_candidates()
+                choose.assert_called_once()
+            self.assertEqual(window.file_statuses[source], "done")
+            self.assertEqual(window.pending_paths(), [other])
+            self.assertFalse(window.forced_button.isHidden())
+            with patch.object(window, "show_dialog"):
+                window.on_finished(
+                    [(other, other, 0, True, "already_meets_target")], []
+                )
+            self.assertEqual(window.forced_candidates, [source])
+            self.assertTrue(window.forced_button.isEnabled())
+            self.assertEqual(window.output_paths[source], safe)
+
     def test_overwrite_preserves_audit_snapshot_and_report_until_close(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

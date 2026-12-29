@@ -3659,10 +3659,7 @@ class MainWindow(QMainWindow):
         )
         if answer != "forced":
             return
-        for path in candidates:
-            self.file_statuses[path] = "pending"
-        self.forced_button.setVisible(False)
-        self.update_responsive_layout(self.content_widget.width())
+        # start_job queues these files only after all preflight dialogs succeed.
         self.start_job(quality_mode="forced", selected_paths=candidates)
 
     def stop_job(self) -> None:
@@ -3987,7 +3984,13 @@ class MainWindow(QMainWindow):
                 self.remember_report_path(output_pptx)
         for failed_path, _ in failures:
             self.file_statuses[failed_path] = "failed"
-        candidates = []
+        # A partial batch must not discard safe results from earlier batches.
+        processed = {item[0] for item in results}
+        candidates = [
+            path
+            for path in self.forced_candidates
+            if path not in processed and self.file_statuses.get(path) == "done"
+        ]
         for source_path, output_path, _, skipped_flag, _ in results:
             output = Path(output_path)
             if skipped_flag or "_forced" in output.stem:
