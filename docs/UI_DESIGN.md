@@ -26,6 +26,12 @@ screenshots.
 
 ## 2. Design Principles
 
+Queue interaction, middle elision, numeric steppers and status delegates live in
+`pptx_tools.ui_widgets`. Keep business rules in the owning workspace. Compact
+drawers must reserve space for controls and metadata outside the preview.
+Coalesce queued library switches, discard superseded results and join the
+loader at shutdown. Resolve media paths afresh for file operations.
+
 1. Use graphite by default and offer a paper-light theme with the same restrained orange accent.
 2. Give the primary work object the most space:
    - preview for watermark export;
@@ -46,36 +52,57 @@ screenshots.
 
 ### 3.1 Colors
 
-Use the sun/moon control in the header for an immediate switch. Store the choice
-in `ui/appearance`. Resolve the original stylesheet tokens through
-`pptx_tools.appearance` on every switch. The paired palette there is the
-source of truth. Never apply the mapping to an already resolved stylesheet,
+Use the sun/moon control in the header (or the Appearance & Language group in
+Settings) for an immediate switch. Store the choice in `ui/appearance`. All
+shared and workspace stylesheets consume semantic roles (`@window`, `@navigation`,
+`@sidebar`, `@canvas`, `@surface`, `@surfaceRaised`, `@surfaceInset`,
+`@surfaceHover`, `@tableHeader`, `@tableGroup`, `@tableRow`,
+`@tableRowAlternate`, `@border`, `@borderStrong`, `@divider`, `@textPrimary`,
+`@textSecondary`, `@textMuted`, `@accent`, `@accentHover`, `@accentPressed`,
+`@accentText`, `@accentTint`, `@accentBorder`, `@selection`, `@selectionHover`,
+`@focus`, `@success`, `@warning`, `@danger`, `@disabledBg`, `@disabledText`)
+defined in `pptx_tools.appearance.SEMANTIC_PALETTE`. Legacy literal hex tokens
+remain mapped through a compatibility table resolved strictly from the original
+source stylesheet. Never apply theme mapping to an already resolved stylesheet,
 media pixels, watermark swatches, or a manually selected sample background.
+
+Every regular text pair targets at least **4.5:1** WCAG contrast (automatically
+verified in `tests/test_verified_regressions.py`), and surface luminance strictly
+follows `canvas < sidebar < surface`.
 
 | Role | Light | Dark |
 | --- | --- | --- |
-| Window | `#f3f5f8` | `#1b1d21` |
-| File sidebar | `#f7f8fa` | `#24262a` |
-| Preview surround | `#e4e7eb` | `#1b1d21` |
-| Workspace | `#ffffff` | `#24262a` |
-| Fields and controls | `#f1f3f5` | `#2e3136` |
-| Divider | `#d5d9de` | `#3b3e44` |
-| Primary text | `#202328` | `#f3f4f6` |
-| Secondary text | `#373c44` | `#d9dce1` |
-| Hints and metadata | `#565f6c` | `#afb5bf` |
-| Primary action | `#b54a14` | `#bc5019` |
-| Selected row with white text | `#425a74` | `#405876` |
+| Window (`@window`) | `#dfe6ef` | `#09131e` |
+| Navigation (`@navigation`) | `#d3dde9` | `#0e1c2b` |
+| File sidebar (`@sidebar`) | `#e6edf5` | `#122335` |
+| Preview surround (`@canvas`) | `#ccd7e4` | `#060e17` |
+| Workspace surface (`@surface`) | `#f7f9fc` | `#132334` |
+| Raised drawer/input (`@surfaceRaised`) | `#ffffff` | `#192d42` |
+| Secondary control fill (`@surfaceInset`) | `#edf2f8` | `#0e1b29` |
+| Table header (`@tableHeader`) | `#d5dfec` | `#1d3349` |
+| Video family row (`@tableGroup`) | `#e7eef7` | `#192e44` |
+| Table row (`@tableRow`) | `#fafbfd` | `#101f2f` |
+| Border / Strong border | `#b8c6d6` / `#8fa3ba` | `#2c445c` / `#3f5d7a` |
+| Primary text (`@textPrimary`) | `#172230` | `#edf3f9` |
+| Secondary text (`@textSecondary`) | `#334457` | `#c9d7e5` |
+| Hints and metadata (`@textMuted`) | `#4a5d73` | `#9bb2c9` |
+| Primary action (`@accent`) | `#c0490b` | `#c24908` |
+| Selected row (`@selection`, white text) | `#1e5a8a` | `#1d5f8d` |
+| Focus ring (`@focus`) | `#2563eb` | `#7db8f0` |
+| Success / Warning / Danger | `#126b3f` / `#874e05` / `#b42333` | `#6ed89e` / `#f0c164` / `#ff8d8a` |
 
 Watermark and compression share a continuous workspace with a thin queue
 divider. The full queue accepts drops; the empty prompt does not draw a
-second drop zone. Only the file row paints its selection, not the surrounding list item. Use the same chevron for the library filters.
+second drop zone. Only the file row paints its selection, not the surrounding list item. Use the same chevron (`CleanComboBox`) for library filters and settings dialogs.
 
-Use a slate fill for adding files and opening libraries. Reserve solid
-orange for the main processing action. Secondary buttons have a visible
-outline; disabled actions have a muted fill without an outline.
+Use a slate/selection fill for adding files in watermark/compression and
+restrained solid orange for the primary processing action, active navigation
+tab, and primary library switch button. Secondary buttons have a visible
+outline and inset surface; disabled actions use a muted fill without an outline.
 
 Do not use orange for warnings or destructive actions. Orange identifies the
-product's primary action. Warnings use amber and destructive actions use red.
+product's primary action. Warnings use amber (`@warning`), healthy status uses
+green (`@success`), and destructive/error actions use red (`@danger`).
 
 ### 3.2 Typography
 

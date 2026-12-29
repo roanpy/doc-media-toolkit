@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from collections import OrderedDict
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -22,7 +24,9 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
+    QSizePolicy,
     QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
@@ -47,18 +51,38 @@ IMAGE_MANAGER_STYLESHEET = (
     MEDIA_MANAGER_STYLESHEET
     + """
 QFrame#imageDetailDrawer {
-    background: #111827;
-    border: 1px solid #334155;
+    background: @surfaceRaised;
+    border: 1px solid @borderStrong;
     border-radius: 10px;
 }
 QLabel#imagePreview {
-    background: #0b1017;
-    border: 1px solid #334155;
+    background: @canvas;
+    border: 1px solid @border;
     border-radius: 8px;
-    color: #64748b;
+    color: @textMuted;
+}
+QPushButton#statusShelfButton {
+    background: @navigation;
+    color: @textSecondary;
+    border: 1px solid @border;
+    border-radius: 6px;
+    padding: 0 10px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 500;
 }
 """
 )
+
+
+def _image_manifest_signature(root: Path) -> tuple[int, int, int] | None:
+    try:
+        st = (root / "image-project.json").stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
 HEALTH_FILTER_TITLES = {
     "all": "全部",
     "duplicate_origins": "重复来源",
@@ -412,6 +436,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         configure_ui_font(QApplication.instance())
         self.project: ImageProject | None = None
+        self._manifest_sig: tuple[int, int, int] | None = None
+        self._health_cache_key: tuple[int, int, int, int] | None = None
+        self._health_counts_cache: dict[str, int] = {}
+        self._health_map_cache: dict[str, dict[str, bool]] = {}
+        self._preview_cache: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
         self.pending_paths: list[Path] = []
         self.worker_thread: QThread | None = None
         self.worker: OperationWorker | None = None
@@ -568,7 +597,9 @@ class MainWindow(QMainWindow):
         self.library_filter_input.setClearButtonEnabled(True)
         self.library_filter_input.setMinimumWidth(220)
         self.library_filter_input.setMaximumWidth(320)
-        self.library_filter_input.textChanged.connect(self.refresh_views)
+        self.library_filter_input.textChanged.connect(
+            lambda _text="": self.refresh_views(recompute_health=False)
+        )
         filter_row.addWidget(QLabel(tr("查找")))
         filter_row.addWidget(self.library_filter_input)
         self.health_filter_combo = CleanComboBox()
@@ -749,8 +780,14 @@ class MainWindow(QMainWindow):
         self.preview = QLabel(tr("暂无预览"))
         self.preview.setObjectName("imagePreview")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumSize(280, 240)
+        self.preview.setMinimumSize(180, 64)
+        self.preview.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
+        )
         self.preview.setScaledContents(False)
+        self.preview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview.setToolTip(tr("点击放大查看原比例图片"))
+        self.preview.installEventFilter(self)
         self.detail_meta = QLabel("")
         self.detail_meta.setObjectName("detailMeta")
         self.detail_meta.setWordWrap(True)
@@ -760,12 +797,16 @@ class MainWindow(QMainWindow):
         self.detail_origins = QTreeWidget()
         self.detail_origins.setHeaderLabels([tr("来源"), tr("文档内位置")])
         self.detail_origins.setRootIsDecorated(False)
+        self.detail_origins.setMinimumHeight(56)
         self.detail_origins.setMaximumHeight(110)
+        self.detail_origins.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
         detail_layout.addWidget(self.detail_title)
         detail_layout.addWidget(self.preview, 1)
         detail_layout.addWidget(self.detail_meta)
         detail_layout.addWidget(self.detail_summary)
-        detail_layout.addWidget(self.detail_origins)
+        detail_layout.addWidget(self.detail_origins, 1)
         splitter.addWidget(detail)
         splitter.setSizes([820, 360])
         splitter.setStretchFactor(0, 1)
@@ -791,12 +832,17 @@ class MainWindow(QMainWindow):
             return
         if self.worker_thread is not None:
             return
+        sig = _image_manifest_signature(self.project.root)
+        if sig is not None and sig == self._manifest_sig:
+            return
         try:
             self.project.reload()
+            self._manifest_sig = _image_manifest_signature(self.project.root)
+            self._health_cache_key = None
         except Exception as exc:
             self.status_label.setText(f"{tr('状态与日志 · 重新载入失败：')}{exc}")
             return
-        self.refresh_views()
+        self.refresh_views(recompute_health=True)
 
     def on_settings_changed(self) -> None:
         self._sync_actions()
@@ -827,6 +873,9 @@ class MainWindow(QMainWindow):
 
     def _set_project(self, project: ImageProject) -> None:
         self.project = project
+        self._manifest_sig = _image_manifest_signature(project.root)
+        self._health_cache_key = None
+        self._preview_cache.clear()
         toolkit_settings().setValue("image_manager/last_project", str(project.root))
         self.project_path.setText(
             f"{tr('当前图片库：')}{project.data['name']}{tr(' · ')}{project.root}"
@@ -841,12 +890,13 @@ class MainWindow(QMainWindow):
                 tr("图片库已恢复"),
                 tr("当前清单不可读，已从最近有效备份恢复。建议立即执行“库体检”。"),
             )
-        self.refresh_views()
+        self.refresh_views(recompute_health=True)
 
     def _minimum_size_changed(self, key: str, value: int) -> None:
         toolkit_settings().setValue(key, value)
         if self.project is not None:
-            self.refresh_views()
+            self._health_cache_key = None
+            self.refresh_views(recompute_health=True)
 
     def choose_import(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -975,88 +1025,114 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self._sync_actions()
 
-    def refresh_views(self) -> None:
+    def refresh_views(self, *, recompute_health: bool = True) -> None:
         selected_id = self.selected_asset_id()
-        self.tree.clear()
-        if self.project is None:
+        self.tree.setUpdatesEnabled(False)
+        try:
+            self.tree.clear()
+            if self.project is None:
+                for index, (key, button) in enumerate(
+                    self.health_filter_buttons.items()
+                ):
+                    button.setText(f"{_health_filter_title(key)} 0")
+                    self.health_filter_combo.setItemText(
+                        index, f"{_health_filter_title(key)} 0"
+                    )
+                self.pending_cleanup_button.setText(tr("待清理 0"))
+                self.pending_cleanup_action.setText(tr("待清理 (0)"))
+                self.library_empty.setText(
+                    tr("先新建或打开一个图片库\n\n可导入图片、PPTX、DOCX 或数字版 PDF")
+                )
+                self.library_empty.show()
+                self.tree.hide()
+                self.detail_drawer.hide()
+                self._sync_actions()
+                self.refresh_detail()
+                return
+            min_w = self.min_width_spin.value()
+            min_h = self.min_height_spin.value()
+            cache_key = (
+                int(self.project._revision),
+                len(self.project.assets()),
+                min_w,
+                min_h,
+            )
+            if recompute_health or self._health_cache_key != cache_key:
+                counts, health_map = self.project.health_snapshot(
+                    min_width=min_w,
+                    min_height=min_h,
+                )
+                self._health_counts_cache = counts
+                self._health_map_cache = health_map
+                self._health_cache_key = cache_key
+            counts = self._health_counts_cache
+            health_map = self._health_map_cache
             for index, (key, button) in enumerate(self.health_filter_buttons.items()):
-                button.setText(f"{_health_filter_title(key)} 0")
+                button.setText(f"{_health_filter_title(key)} {counts[key]}")
                 self.health_filter_combo.setItemText(
-                    index, f"{_health_filter_title(key)} 0"
+                    index, f"{_health_filter_title(key)} {counts[key]}"
                 )
-            self.pending_cleanup_button.setText(tr("待清理 0"))
-            self.pending_cleanup_action.setText(tr("待清理 (0)"))
-            self.library_empty.setText(
-                tr("先新建或打开一个图片库\n\n可导入图片、PPTX、DOCX 或数字版 PDF")
+            pending = self.project.pending_cleanup()
+            pending_size = sum(item["size_bytes"] for item in pending)
+            self.pending_cleanup_button.setText(f"{tr('待清理 ')}{len(pending)}")
+            self.pending_cleanup_action.setText(f"{tr('待清理 (')}{len(pending)})")
+            self.pending_cleanup_button.setToolTip(
+                f"{tr('当前待清理 ')}{len(pending)}{tr(' 个文件，')}"
+                + f"{format_user_file_size(pending_size)}{tr('；可还原或手动永久清空。')}"
             )
-            self.library_empty.show()
-            self.tree.hide()
-            self.detail_drawer.hide()
-            self._sync_actions()
-            self.refresh_detail()
-            return
-        counts = self.project.health_counts(
-            min_width=self.min_width_spin.value(),
-            min_height=self.min_height_spin.value(),
-        )
-        for index, (key, button) in enumerate(self.health_filter_buttons.items()):
-            button.setText(f"{_health_filter_title(key)} {counts[key]}")
-            self.health_filter_combo.setItemText(
-                index, f"{_health_filter_title(key)} {counts[key]}"
-            )
-        pending = self.project.pending_cleanup()
-        pending_size = sum(item["size_bytes"] for item in pending)
-        self.pending_cleanup_button.setText(f"{tr('待清理 ')}{len(pending)}")
-        self.pending_cleanup_action.setText(f"{tr('待清理 (')}{len(pending)})")
-        self.pending_cleanup_button.setToolTip(
-            f"{tr('当前待清理 ')}{len(pending)}{tr(' 个文件，')}"
-            + f"{format_user_file_size(pending_size)}{tr('；可还原或手动永久清空。')}"
-        )
-        needle = self.library_filter_input.text().strip().casefold()
-        for asset in sorted(
-            self.project.assets(), key=lambda item: item["name"].casefold()
-        ):
-            source_types = sorted(
-                {str(item.get("source_type") or "") for item in asset["origins"]}
-            )
-            searchable = " ".join(
-                (
-                    str(asset.get("name") or ""),
-                    str(asset.get("category") or ""),
-                    str(asset.get("format") or ""),
-                    " ".join(source_types),
-                    str(asset.get("sha256") or ""),
+            needle = self.library_filter_input.text().strip().casefold()
+            right_align = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            rows = []
+            selected_item: QTreeWidgetItem | None = None
+            for asset in sorted(
+                self.project.assets(), key=lambda item: item["name"].casefold()
+            ):
+                source_types = sorted(
+                    {str(item.get("source_type") or "") for item in asset["origins"]}
                 )
-            ).casefold()
-            if needle and needle not in searchable:
-                continue
-            health = self.project.asset_health(
-                asset["id"],
-                min_width=self.min_width_spin.value(),
-                min_height=self.min_height_spin.value(),
-            )
-            if self.health_filter != "all" and not health[self.health_filter]:
-                continue
-            candidate_count = (
-                str(len(self.project.similar_candidates(asset["id"])))
-                if asset["id"] == selected_id
-                else tr("按需")
-            )
-            item = QTreeWidgetItem(
-                [
-                    asset["name"],
-                    asset.get("category") or tr("未分类"),
-                    f"{asset['width']}×{asset['height']}",
-                    asset["format"],
-                    format_user_file_size(asset["size_bytes"]),
-                    "/".join(source_types),
-                    candidate_count,
-                ]
-            )
-            item.setData(0, Qt.ItemDataRole.UserRole, asset["id"])
-            self.tree.addTopLevelItem(item)
-            if asset["id"] == selected_id:
-                self.tree.setCurrentItem(item)
+                searchable = " ".join(
+                    (
+                        str(asset.get("name") or ""),
+                        str(asset.get("category") or ""),
+                        str(asset.get("format") or ""),
+                        " ".join(source_types),
+                        str(asset.get("sha256") or ""),
+                    )
+                ).casefold()
+                if needle and needle not in searchable:
+                    continue
+                health = health_map.get(asset["id"]) or {}
+                if self.health_filter != "all" and not health.get(self.health_filter):
+                    continue
+                candidate_count = (
+                    str(len(self.project.similar_candidates(asset["id"])))
+                    if asset["id"] == selected_id
+                    else tr("按需")
+                )
+                item = QTreeWidgetItem(
+                    [
+                        asset["name"],
+                        asset.get("category") or tr("未分类"),
+                        f"{asset['width']}×{asset['height']}",
+                        asset["format"],
+                        format_user_file_size(asset["size_bytes"]),
+                        "/".join(source_types),
+                        candidate_count,
+                    ]
+                )
+                item.setData(0, Qt.ItemDataRole.UserRole, asset["id"])
+                for num_col in (2, 4, 6):
+                    item.setTextAlignment(num_col, right_align)
+                for col in range(self.tree.columnCount()):
+                    item.setToolTip(col, item.text(col))
+                rows.append(item)
+                if asset["id"] == selected_id:
+                    selected_item = item
+            self.tree.addTopLevelItems(rows)
+            if selected_item is not None:
+                self.tree.setCurrentItem(selected_item)
+        finally:
+            self.tree.setUpdatesEnabled(True)
         visible_assets = self.tree.topLevelItemCount()
         self.tree.setVisible(visible_assets > 0)
         self.detail_drawer.setVisible(visible_assets > 0)
@@ -1151,7 +1227,7 @@ class MainWindow(QMainWindow):
             self.health_filter_combo.blockSignals(True)
             self.health_filter_combo.setCurrentIndex(index)
             self.health_filter_combo.blockSignals(False)
-        self.refresh_views()
+        self.refresh_views(recompute_health=False)
 
     def update_responsive_layout(self, width: int) -> None:
         compact = width < 1180
@@ -1197,7 +1273,7 @@ class MainWindow(QMainWindow):
             return
         self.detail_title.setText(asset["name"])
         self.preview.setText("")
-        pixmap = self._load_preview(self.project.asset_path(asset))
+        pixmap = self._load_preview_cached(self.project.asset_path(asset))
         if pixmap.isNull():
             self.preview.setText(tr("无法预览"))
         else:
@@ -1230,6 +1306,29 @@ class MainWindow(QMainWindow):
             self.detail_origins.addTopLevelItem(source_item)
         self.detail_origins.setVisible(bool(origins))
 
+    def _load_preview_cached(self, path: Path) -> QPixmap:
+        try:
+            st = path.stat()
+            cache_key = (str(path), st.st_mtime_ns)
+        except OSError:
+            return QPixmap()
+        cached = self._preview_cache.get(cache_key)
+        if cached is not None:
+            self._preview_cache.move_to_end(cache_key)
+            return cached
+        pixmap = self._load_preview(path)
+        # Bound decoded memory as well as count, including high-resolution photos.
+        budget = 64 * 1024 * 1024
+        if not pixmap.isNull() and pixmap.width() * pixmap.height() * 4 <= budget:
+            self._preview_cache[cache_key] = pixmap
+            while (
+                len(self._preview_cache) > 32
+                or sum(p.width() * p.height() * 4 for p in self._preview_cache.values())
+                > budget
+            ):
+                self._preview_cache.popitem(last=False)
+        return pixmap
+
     @staticmethod
     def _load_preview(path: Path) -> QPixmap:
         try:
@@ -1254,7 +1353,88 @@ class MainWindow(QMainWindow):
         except Exception:
             return QPixmap()
 
+    def _show_full_image_preview(self) -> None:
+        asset = self.selected_asset()
+        if asset is None or self.project is None:
+            return
+        pixmap = self._load_preview_cached(self.project.asset_path(asset))
+        if pixmap.isNull():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{asset['name']} · {asset['width']}×{asset['height']}")
+        dialog.setMinimumSize(720, 520)
+        dialog.resize(980, 700)
+        apply_sheet(dialog, IMAGE_MANAGER_STYLESHEET)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+        scroll = QScrollArea(dialog)
+        scroll.setWidgetResizable(True)
+        scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        viewer = QLabel()
+        viewer.setObjectName("imagePreview")
+        viewer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        scroll.setWidget(viewer)
+        layout.addWidget(scroll, 1)
+        fit_mode = {"fit": True}
+
+        def render() -> None:
+            if fit_mode["fit"]:
+                target = scroll.viewport().size()
+                if target.width() > 20 and target.height() > 20:
+                    viewer.setPixmap(
+                        pixmap.scaled(
+                            target,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                    )
+            else:
+                viewer.setPixmap(pixmap)
+                viewer.adjustSize()
+
+        bar = QHBoxLayout()
+        toggle_btn = QPushButton(tr("实际尺寸 (100%)"))
+
+        def toggle_scale() -> None:
+            fit_mode["fit"] = not fit_mode["fit"]
+            toggle_btn.setText(
+                tr("适应窗口") if not fit_mode["fit"] else tr("实际尺寸 (100%)")
+            )
+            render()
+
+        toggle_btn.clicked.connect(toggle_scale)
+        meta = QLabel(
+            f"{asset['width']}×{asset['height']} · {asset['format']} · "
+            f"{format_user_file_size(asset['size_bytes'])}"
+        )
+        meta.setObjectName("detailMeta")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        bar.addWidget(meta)
+        bar.addStretch(1)
+        bar.addWidget(toggle_btn)
+        bar.addWidget(buttons)
+        layout.addLayout(bar)
+        dialog.show()
+        QApplication.processEvents()
+        render()
+        dialog.exec()
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if (
+            watched is getattr(self, "preview", None)
+            and event.type() == QEvent.Type.Resize
+            and self.selected_asset() is not None
+        ):
+            self.refresh_detail()
+        if (
+            watched is getattr(self, "preview", None)
+            and event.type() == QEvent.Type.MouseButtonRelease
+            and self.selected_asset() is not None
+        ):
+            self._show_full_image_preview()
+            return True
         if watched is getattr(self, "content_widget", None) and event.type() in (
             QEvent.DragEnter,
             QEvent.DragMove,

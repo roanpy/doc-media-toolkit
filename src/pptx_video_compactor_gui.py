@@ -27,19 +27,12 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import (
-    QDragEnterEvent,
-    QDragMoveEvent,
-    QDropEvent,
     QIcon,
-    QKeyEvent,
-    QPainter,
-    QPen,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
-    QDoubleSpinBox,
     QFileDialog,
     QFileIconProvider,
     QFrame,
@@ -49,7 +42,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListView,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QProgressBar,
@@ -68,19 +60,23 @@ from pptx_output_watermark.runtime_temp import (
 )
 from pptx_quality_audit import QualityAuditWorker
 from pptx_tools.app_logging import application_data_directory, configure_app_logging
-from pptx_tools.appearance import apply_sheet, ui_color
+from pptx_tools.appearance import apply_sheet
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.preferences import toolkit_settings
-from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
-    paint_empty_queue,
     SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
     format_user_file_size,
     install_control_help,
+)
+from pptx_tools.ui_widgets import (
+    CleanDoubleSpinBox,
+    ElidedLabel,
+    FileListWidget as _SharedFileListWidget,
+    SemanticStatusDelegate,
 )
 from pptx_tools.video_manager import (
     VideoProject,
@@ -556,95 +552,12 @@ def build_namespace(
     )
 
 
-class FileListWidget(QListWidget):
-    filesDropped = Signal(list)
-    deletePressed = Signal()
-
+class FileListWidget(_SharedFileListWidget):
     def __init__(self, *, can_drop: Callable[[], bool]) -> None:
-        super().__init__()
-        self.can_drop = can_drop
-        self._empty_message = ""
-        self._empty_hint = ""
-        self.setAcceptDrops(True)
-        self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-    def set_empty_state(self, message: str, hint: str = "") -> None:
-        self._empty_message = message
-        self._empty_hint = hint
-        self.viewport().update()
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
-        if not self.can_drop():
-            event.ignore()
-            return
-        accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
-
-    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        if not self.can_drop():
-            event.ignore()
-            return
-        paths = accept_file_drop(event, SUPPORTED_COMPACTOR_INPUT_EXTENSIONS)
-        if paths:
-            self.filesDropped.emit(paths)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.deletePressed.emit()
-            return
-        super().keyPressEvent(event)
-
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        if self.count() != 0 or not self._empty_message:
-            return
-
-        paint_empty_queue(self.viewport(), self._empty_message, self._empty_hint)
-
-
-class ElidedLabel(QLabel):
-    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.full_text = text
-        self.setText(text)
-
-    def set_full_text(self, text: str) -> None:
-        self.full_text = text
-        self.update_elide()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().resizeEvent(event)
-        self.update_elide()
-
-    def update_elide(self) -> None:
-        width = max(20, self.width())
-        self.setText(
-            self.fontMetrics().elidedText(
-                self.full_text, Qt.TextElideMode.ElideMiddle, width
-            )
+        super().__init__(
+            can_drop=can_drop,
+            allowed_suffixes=SUPPORTED_COMPACTOR_INPUT_EXTENSIONS,
         )
-
-
-class CleanDoubleSpinBox(QDoubleSpinBox):
-    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = ui_color("#94a3b8" if self.isEnabled() else "#64748b")
-        pen = QPen(color, 1.6)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        center_x = self.width() - 11
-        upper_y = self.height() // 2 - 6
-        lower_y = self.height() // 2 + 7
-        painter.drawLine(center_x - 3, upper_y + 2, center_x, upper_y - 1)
-        painter.drawLine(center_x, upper_y - 1, center_x + 3, upper_y + 2)
-        painter.drawLine(center_x - 3, lower_y - 2, center_x, lower_y + 1)
-        painter.drawLine(center_x, lower_y + 1, center_x + 3, lower_y - 2)
 
 
 class CompressionWorker(QObject):
@@ -1865,6 +1778,13 @@ class MainWindow(QMainWindow):
         )
         self.results_tree.setRootIsDecorated(False)
         self.results_tree.setAlternatingRowColors(True)
+        self.results_tree.setItemDelegate(
+            SemanticStatusDelegate(
+                self.results_tree,
+                column=5,
+                role=Qt.ItemDataRole.UserRole + 10,
+            )
+        )
         self.results_tree.setColumnWidth(0, 210)
         self.results_tree.setColumnWidth(1, 64)
         self.results_tree.setColumnWidth(2, 84)
@@ -2107,9 +2027,9 @@ class MainWindow(QMainWindow):
                 color: #f8fafc;
             }
             QPushButton {
-                background: #18212d;
-                color: #f8fafc;
-                border: 1px solid #334155;
+                background: @surfaceInset;
+                color: @textPrimary;
+                border: 1px solid @border;
                 border-radius: 8px;
                 padding: 4px 10px;
                 min-width: 90px;
@@ -2124,34 +2044,37 @@ class MainWindow(QMainWindow):
                 padding: 0px;
             }
             QPushButton:hover {
-                background: #202b39;
+                background: @surfaceHover;
+                border-color: @borderStrong;
             }
             QPushButton:disabled {
-                background: #334155;
-                color: #94a3b8;
+                background: @disabledBg;
+                color: @disabledText;
+                border-color: transparent;
             }
             QPushButton#primaryButton {
-                background: #f97316;
-                border: 1px solid #fb923c;
+                background: @accent;
+                border: 1px solid @accent;
                 color: #ffffff;
                 padding: 4px 0;
                 min-width: 98px;
                 max-width: 98px;
             }
             QPushButton#primaryButton:disabled {
-                background: #334155;
-                border: 1px solid #475569;
-                color: #94a3b8;
+                background: @disabledBg;
+                border: 1px solid transparent;
+                color: @disabledText;
             }
             QPushButton#primaryButton:hover {
-                background: #ea580c;
+                background: @accentHover;
+                border-color: @accentHover;
             }
             QPushButton#primaryButton[mode="stop"] {
-                background: #dc2626;
-                border: 1px solid #ef4444;
+                background: @dangerBg;
+                border: 1px solid @dangerBorder;
             }
             QPushButton#primaryButton[mode="stop"]:hover {
-                background: #b91c1c;
+                background: @dangerHover;
             }
             QPushButton#secondaryButton {
                 min-width: 0;
@@ -2328,7 +2251,7 @@ class MainWindow(QMainWindow):
             }
             QLabel#fileMeta {
                 color: #94a3b8;
-                font-size: 11px;
+                font-size: 12px;
             }
             QLabel#fileEstimate {
                 color: #94a3b8;
@@ -2372,7 +2295,7 @@ class MainWindow(QMainWindow):
             QLabel#outputHint, QLabel#fileMeta, QLabel#fileEstimate,
             QLabel#fileStatus, QLabel#fileState,
             QPushButton#logShelf, QPushButton#disclosureButton {
-                font-size: 11px;
+                font-size: 12px;
             }
             QTextEdit#eventLog, QTreeWidget#resultsTree QHeaderView::section {
                 font-size: 11px;
@@ -2541,7 +2464,9 @@ class MainWindow(QMainWindow):
                 f"{format_file_size(int(size_mb * 1024 * 1024))} · {source_tag}"
                 f" · {self.text['estimate_label']} {estimate_mb:.1f} MB · {state_label}"
             )
-            metadata_label = ElidedLabel(metadata)
+            metadata_label = ElidedLabel(
+                f"{source_tag} · {self.text['estimate_label']} {estimate_mb:.1f} MB"
+            )
             metadata_label.setObjectName("fileMeta")
             metadata_label.setToolTip(f"{path}\n{metadata}")
             text_layout.addWidget(name_label)
@@ -2583,6 +2508,17 @@ class MainWindow(QMainWindow):
                     str(output) if output else "—",
                 ]
             )
+            right_align = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            for num_col in (2, 3, 4):
+                row.setTextAlignment(num_col, right_align)
+            status_role = {
+                "done": "success",
+                "failed": "danger",
+                "running": "accentText",
+                "stopped": "warning",
+            }.get(state)
+            if status_role:
+                row.setData(5, Qt.ItemDataRole.UserRole + 10, status_role)
             row.setToolTip(0, str(source))
             if output:
                 row.setToolTip(6, str(output))
@@ -3030,7 +2966,7 @@ class MainWindow(QMainWindow):
         left_width = 260 if compact else 320
         self.left_pane.setFixedWidth(left_width)
         column_widths = (
-            (150, 48, 62, 62, 56, 56) if compact else (210, 64, 84, 84, 96, 90)
+            (130, 66, 84, 84, 84, 68) if compact else (210, 64, 84, 84, 96, 90)
         )
         for column, column_width in enumerate(column_widths):
             self.results_tree.setColumnWidth(column, column_width)

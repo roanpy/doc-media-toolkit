@@ -26,6 +26,8 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDragMoveEvent,
     QDropEvent,
+    QFont,
+    QPen,
     QPixmap,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -57,6 +59,8 @@ from PySide6.QtWidgets import (
     QSlider,
     QSplitter,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -65,7 +69,11 @@ from PySide6.QtWidgets import (
 
 from pptx_output_watermark.process_utils import terminate_active_processes
 from pptx_tools.app_logging import configure_app_logging, log_directory
-from pptx_tools.appearance import apply_sheet, ui_color
+from pptx_tools.appearance import (
+    apply_sheet,
+    semantic_color,
+    ui_color,
+)
 from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
 from pptx_tools.preferences import toolkit_settings
@@ -93,6 +101,16 @@ from pptx_tools.video_manager import (
 
 LOGGER = logging.getLogger("pptx_tools.video_manager_gui")
 REVIEW_TAGS_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+SEARCH_TEXT_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+STATUS_ROLE = int(Qt.ItemDataRole.UserRole) + 3
+
+
+def _manifest_signature(root: Path) -> tuple[int, int, int] | None:
+    try:
+        st = (root / "video-project.json").stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
 def _format_mb(size_bytes: int) -> str:
@@ -1579,12 +1597,84 @@ class LibraryHealthDialog(QDialog):
         self.window.append_log(f"{tr('已保存视频库体检报告：')}{target}")
 
 
+class VideoStatusDelegate(QStyledItemDelegate):
+    """Render status column text with live semantic theme colors."""
+
+    def paint(self, painter, option, index):  # noqa: N802
+        if index.column() == 5 and not (option.state & QStyle.State.State_Selected):
+            status_key = index.data(STATUS_ROLE)
+            role = {
+                "available": "success",
+                "metadata_drift": "warning",
+                "missing": "danger",
+                "modified": "danger",
+                "probe_error": "danger",
+            }.get(status_key)
+            if role:
+                opt = option.__class__(option)
+                opt.palette.setColor(opt.palette.ColorRole.Text, semantic_color(role))
+                super().paint(painter, opt, index)
+                return
+        super().paint(painter, option, index)
+
+
 class VideoLibraryTree(QTreeWidget):
+    """Group-aware tree table with family headers and subtle child hierarchy guides."""
+
     def drawRow(self, painter, option, index):  # noqa: N802
-        # Group by family, not row parity: a family can have several versions.
-        if not index.parent().isValid():
-            painter.fillRect(option.rect, ui_color("#131f2d"))
+        rect = option.rect
+        selected = bool(option.state & QStyle.State.State_Selected)
+        is_family = not index.parent().isValid()
+        if is_family:
+            if not selected:
+                painter.fillRect(rect, semantic_color("tableGroup"))
+            super().drawRow(painter, option, index)
+            painter.save()
+            painter.setPen(QPen(semantic_color("borderStrong"), 1))
+            painter.drawLine(rect.left(), rect.top(), rect.right(), rect.top())
+            accent = (
+                semantic_color("accent") if selected else semantic_color("borderStrong")
+            )
+            painter.fillRect(
+                rect.left(), rect.top() + 2, 3, max(1, rect.height() - 4), accent
+            )
+            painter.restore()
+            return
+        if not selected:
+            painter.fillRect(rect, semantic_color("tableRow"))
         super().drawRow(painter, option, index)
+        painter.save()
+        indent = self.indentation()
+        guide_x = rect.left() + max(10, indent // 2 + 2)
+        mid_y = rect.top() + rect.height() // 2
+        painter.setPen(QPen(semantic_color("border"), 1))
+        model = index.model()
+        parent_idx = index.parent()
+        last_child = model is not None and index.row() == model.rowCount(parent_idx) - 1
+        painter.drawLine(
+            guide_x, rect.top(), guide_x, mid_y if last_child else rect.bottom()
+        )
+        painter.drawLine(guide_x, mid_y, guide_x + max(6, indent // 2 - 4), mid_y)
+        painter.restore()
+
+
+class LibraryOpenThread(QThread):
+    """One blocking open, with results consumed only by the GUI thread."""
+
+    def __init__(self, parent, root: Path, report_errors: bool):
+        super().__init__(parent)
+        self.root = root
+        self.report_errors = report_errors
+        self.project: VideoProject | None = None
+        self.error = ""
+
+    def run(self) -> None:
+        try:
+            root = MainWindow._resolve_project_root(self.root)
+            if not self.isInterruptionRequested():
+                self.project = VideoProject.open(root)
+        except Exception as exc:
+            self.error = str(exc)
 
 
 class MainWindow(QMainWindow):
@@ -1600,6 +1690,11 @@ class MainWindow(QMainWindow):
         self.resize(960, 620)
         self.settings = toolkit_settings()
         self.project: VideoProject | None = None
+        self._manifest_sig: tuple[int, int, int] | None = None
+        self._open_thread: LibraryOpenThread | None = None
+        self._pending_open: tuple[Path, bool] | None = None
+        self._displayed_drift_count = 0
+        self._bold_font: QFont | None = None
         self.input_paths: list[Path] = []
         self.is_running = False
         self.worker_thread: QThread | None = None
@@ -1614,6 +1709,11 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_style()
         install_control_help(self)
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(100)
+        self._filter_timer.timeout.connect(self._apply_library_filter)
+        self._restore_column_widths()
         last_project = self.settings.value("video_manager/last_project", "", str)
         if last_project and (Path(last_project) / "video-project.json").is_file():
             self.open_project(Path(last_project), report_errors=False)
@@ -1944,6 +2044,10 @@ class MainWindow(QMainWindow):
         self.video_tree.setColumnWidth(5, 190)
         self.video_tree.setAlternatingRowColors(False)
         self.video_tree.setUniformRowHeights(True)
+        self.video_tree.setItemDelegate(VideoStatusDelegate(self.video_tree))
+        self.video_tree.header().sectionResized.connect(self._save_column_widths)
+        self.video_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.video_tree.customContextMenuRequested.connect(self._show_tree_context_menu)
         self.video_tree.setAcceptDrops(True)
         self.video_tree.installEventFilter(self)
         self.video_tree_viewport = self.video_tree.viewport()
@@ -2173,7 +2277,7 @@ class MainWindow(QMainWindow):
         )
         self.library_filter_input.setMinimumWidth(220)
         self.library_filter_input.setMaximumWidth(320)
-        self.library_filter_input.textChanged.connect(self._apply_library_filter)
+        self.library_filter_input.textChanged.connect(self._on_filter_text_changed)
         filter_row.addWidget(self.library_filter_input)
         self.attention_filter_combo = CleanComboBox()
         self.attention_filter_combo.addItem(tr("全部视频"), "all")
@@ -2357,7 +2461,7 @@ class MainWindow(QMainWindow):
         drawer_layout = QVBoxLayout(self.detail_drawer)
         drawer_layout.setContentsMargins(14, 12, 14, 14)
         drawer_layout.setSpacing(6)
-
+        self._drawer_metrics_widgets: list[QWidget] = []
         header = QHBoxLayout()
         self.detail_title = QLabel(tr("视频详情"))
         self.detail_title.setObjectName("detailTitle")
@@ -2448,6 +2552,7 @@ class MainWindow(QMainWindow):
             card_layout.addWidget(label)
             card_layout.addWidget(value)
             metrics.addWidget(card, 1)
+            self._drawer_metrics_widgets.append(card)
             setattr(self, attribute, value)
         drawer_layout.addLayout(metrics)
 
@@ -2491,12 +2596,22 @@ class MainWindow(QMainWindow):
             return
         tree_rect = self.video_tree.geometry()
         width = min(540, max(420, round(tree_rect.width() * 0.40)))
+        # Reserve space for header, badge, metric cards, references, status, and actions.
+        reserved = 240 if tree_rect.height() < 340 else 280
+        available_for_media = max(72, tree_rect.height() - reserved)
         preview_width = max(1, width - 28)
         preview_height = round(preview_width * 9 / 16)
-        media_height = max(160, min(preview_height, tree_rect.height() - 295))
-        compact = tree_rect.height() < 620 or width < 480
+        # Keep the 16:9 thumbnail comfortably visible (>= 160px) whenever the tree
+        # container is not severely cramped.
+        media_height = max(160, min(preview_height, available_for_media))
+        compact = tree_rect.height() < 560 or width < 480
+        very_compact = tree_rect.height() < 380
         self.detail_path.setVisible(not compact)
         self.detail_hash.setVisible(not compact)
+        self.detail_badge.setVisible(not very_compact)
+        for card in self._drawer_metrics_widgets:
+            card.setVisible(tree_rect.height() >= 340)
+        self.detail_references.setVisible(not very_compact)
         self.detail_preview.setFixedHeight(media_height)
         self.detail_video.setFixedHeight(media_height)
         self.detail_media_stack.setFixedHeight(media_height)
@@ -2690,6 +2805,32 @@ class MainWindow(QMainWindow):
         )
         self.refresh_views()
 
+    def _on_filter_text_changed(self, _text: str = "") -> None:
+        if (
+            self.library_filter_input.hasFocus()
+            and self.video_tree.topLevelItemCount() >= 200
+        ):
+            self._filter_timer.start()
+        else:
+            self._filter_timer.stop()
+            self._apply_library_filter()
+
+    def _show_tree_context_menu(self, position) -> None:  # noqa: ANN001
+        menu = QMenu(self.video_tree)
+        menu.addAction(tr("展开全部"), self.video_tree.expandAll)
+        menu.addAction(tr("折叠全部"), self.video_tree.collapseAll)
+        menu.exec(self.video_tree.viewport().mapToGlobal(position))
+
+    def _item_search_text(self, item: QTreeWidgetItem) -> str:
+        cached = item.data(0, SEARCH_TEXT_ROLE)
+        if cached is not None:
+            return str(cached)
+        text = " ".join(
+            item.text(column) for column in range(self.video_tree.columnCount())
+        ).casefold()
+        item.setData(0, SEARCH_TEXT_ROLE, text)
+        return text
+
     def _apply_library_filter(self, _text: str = "") -> None:
         query = self.library_filter_input.text().strip().casefold()
         review_filter = str(self.attention_filter_combo.currentData())
@@ -2700,45 +2841,51 @@ class MainWindow(QMainWindow):
         selected_hidden = False
         visible_families = 0
         total_families = self.video_tree.topLevelItemCount()
-        for index in range(self.video_tree.topLevelItemCount()):
-            family_item = self.video_tree.topLevelItem(index)
-            review_tags = set(
-                str(family_item.data(0, REVIEW_TAGS_ROLE) or "").split(",")
-            )
-            review_matches = review_filter == "all" or review_filter in review_tags
-            family_text = (
-                query
-                and " ".join(
-                    family_item.text(column)
-                    for column in range(self.video_tree.columnCount())
-                ).casefold()
-            )
-            family_matches = review_matches and (not query or query in family_text)
-            child_matches = False
-            for child_index in range(family_item.childCount()):
-                child = family_item.child(child_index)
-                child_text = (
-                    query
-                    and not family_matches
-                    and " ".join(
-                        child.text(column)
-                        for column in range(self.video_tree.columnCount())
-                    ).casefold()
+        self.video_tree.setUpdatesEnabled(False)
+        try:
+            for index in range(total_families):
+                family_item = self.video_tree.topLevelItem(index)
+                review_tags = str(family_item.data(0, REVIEW_TAGS_ROLE) or "")
+                review_matches = (
+                    review_filter == "all" or review_filter in review_tags.split(",")
                 )
-                matches = review_matches and (
-                    family_matches or not query or query in child_text
-                )
-                child.setHidden(not matches)
-                child_matches = child_matches or matches
-                if child is selected and not matches:
+                if not review_matches:
+                    family_item.setHidden(True)
+                    if family_item is selected:
+                        selected_hidden = True
+                    else:
+                        for child_index in range(family_item.childCount()):
+                            if family_item.child(child_index) is selected:
+                                selected_hidden = True
+                                break
+                    continue
+                if not query:
+                    family_item.setHidden(False)
+                    for child_index in range(family_item.childCount()):
+                        family_item.child(child_index).setHidden(False)
+                    visible_families += 1
+                    continue
+                family_search = self._item_search_text(family_item)
+                family_matches = query in family_search
+                child_matches = False
+                for child_index in range(family_item.childCount()):
+                    child = family_item.child(child_index)
+                    matches = family_matches or (query in self._item_search_text(child))
+                    child.setHidden(not matches)
+                    if matches:
+                        child_matches = True
+                    elif child is selected:
+                        selected_hidden = True
+                family_visible = family_matches or child_matches
+                family_item.setHidden(not family_visible)
+                if family_visible:
+                    visible_families += 1
+                    if child_matches:
+                        family_item.setExpanded(True)
+                elif family_item is selected:
                     selected_hidden = True
-            family_visible = family_matches or child_matches
-            family_item.setHidden(not family_visible)
-            visible_families += int(family_visible)
-            if family_item is selected and not family_visible:
-                selected_hidden = True
-            if query and child_matches:
-                family_item.setExpanded(True)
+        finally:
+            self.video_tree.setUpdatesEnabled(True)
         if selected_hidden:
             self.video_tree.clearSelection()
         if total_families:
@@ -2779,7 +2926,9 @@ class MainWindow(QMainWindow):
             self.library_stat_buttons[key].setText(f"{title} {count}")
         self.library_version_label.setText(f"{variant_count}{tr(' 版本')}")
 
-    def _sorted_families(self) -> list[dict[str, Any]]:
+    def _sorted_families(
+        self, variant_statuses: dict[str, str] | None = None
+    ) -> list[dict[str, Any]]:
         assert self.project is not None
         mode = self.library_sort_mode
 
@@ -2824,7 +2973,12 @@ class MainWindow(QMainWindow):
                 families,
                 key=lambda family: (
                     any(
-                        self.project.status(variant) != "available"
+                        (
+                            variant_statuses.get(variant["id"])
+                            if variant_statuses is not None
+                            else self.project.status(variant)
+                        )
+                        != "available"
                         for variant in family["variants"]
                     ),
                     reference_counts.get(family["id"], 0) == 0,
@@ -2928,28 +3082,123 @@ class MainWindow(QMainWindow):
         if not directory:
             return
         try:
+            self.cancel_library_open()
             self.project = VideoProject.create(Path(directory))
             self._project_opened()
         except Exception as exc:
             self.show_error(str(exc))
 
+    def _save_column_widths(
+        self, _index: int = -1, _old: int = 0, _new: int = 0
+    ) -> None:
+        if not hasattr(self, "video_tree") or getattr(
+            self, "_restoring_columns", False
+        ):
+            return
+        widths = [
+            self.video_tree.columnWidth(col)
+            for col in range(self.video_tree.columnCount() - 1)
+        ]
+        self.settings.setValue("video_library/column_widths", widths)
+
+    def _restore_column_widths(self) -> None:
+        raw = self.settings.value("video_library/column_widths", None)
+        if not raw or not isinstance(raw, (list, tuple)):
+            return
+        self._restoring_columns = True
+        try:
+            for col, value in enumerate(raw):
+                if col >= self.video_tree.columnCount() - 1:
+                    break
+                try:
+                    width = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if 48 <= width <= 900:
+                    self.video_tree.setColumnWidth(col, width)
+        finally:
+            self._restoring_columns = False
+
     def choose_open_project(self) -> None:
         directory = QFileDialog.getExistingDirectory(self, tr("打开视频库"))
-        if directory:
-            self.open_project(Path(directory))
+        if not directory:
+            return
+        root = Path(directory)
+        resolved = self._resolve_project_root(root)
+        manifest = resolved / "video-project.json"
+        try:
+            manifest_size = manifest.stat().st_size if manifest.is_file() else 0
+        except OSError:
+            manifest_size = 0
+        if (
+            os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+            or manifest_size < 256 * 1024
+        ):
+            self.open_project(root)
+        else:
+            self.open_project_async(root)
+
+    @staticmethod
+    def _resolve_project_root(root: Path) -> Path:
+        root = Path(root).expanduser().resolve()
+        if not (root / "video-project.json").is_file():
+            nested = [
+                manifest.parent
+                for manifest in root.glob("*/video-project.json")
+                if manifest.is_file()
+            ]
+            if len(nested) == 1:
+                root = nested[0]
+        return root
+
+    def open_project_async(self, root: Path, *, report_errors: bool = True) -> None:
+        if self.is_running or self.ai_thread is not None:
+            return
+        if self._open_thread is not None:
+            self._pending_open = (root, report_errors)
+            return
+        self.log_shelf.setText(f"{tr('正在打开视频库…')} {root.name}")
+        self.content_widget.setEnabled(False)
+        thread = LibraryOpenThread(self, root, report_errors)
+        self._open_thread = thread
+        thread.finished.connect(self._library_open_finished)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    @Slot()
+    def _library_open_finished(self) -> None:
+        thread = self._open_thread
+        if thread is None or self.sender() is not thread:
+            return
+        self._open_thread = None
+        self.content_widget.setEnabled(True)
+        if self._pending_open is not None:
+            root, report = self._pending_open
+            self._pending_open = None
+            self.open_project_async(root, report_errors=report)
+            return
+        if thread.project is None:
+            self.log_shelf.setText(thread.error)
+            if thread.report_errors:
+                self.show_error(thread.error)
+            return
+        self.project = thread.project
+        self._project_opened(report_recovery=thread.report_errors)
+
+    def cancel_library_open(self) -> None:
+        self._pending_open = None
+        thread, self._open_thread = self._open_thread, None
+        if thread is not None:
+            thread.requestInterruption()
+            thread.wait()
+            self.content_widget.setEnabled(True)
 
     def open_project(self, root: Path, *, report_errors: bool = True) -> None:
+        self.cancel_library_open()
         try:
-            root = Path(root).expanduser().resolve()
-            if not (root / "video-project.json").is_file():
-                nested = [
-                    manifest.parent
-                    for manifest in root.glob("*/video-project.json")
-                    if manifest.is_file()
-                ]
-                if len(nested) == 1:
-                    root = nested[0]
+            root = self._resolve_project_root(root)
             self.project = VideoProject.open(root)
+            self._manifest_sig = _manifest_signature(self.project.root)
             self._project_opened(report_recovery=report_errors)
         except Exception as exc:
             if report_errors:
@@ -2957,6 +3206,7 @@ class MainWindow(QMainWindow):
 
     def _project_opened(self, *, report_recovery: bool = True) -> None:
         assert self.project is not None
+        self._manifest_sig = _manifest_signature(self.project.root)
         self.settings.setValue("video_manager/last_project", str(self.project.root))
         self.settings.sync()
         self._close_detail_drawer()
@@ -2992,6 +3242,8 @@ class MainWindow(QMainWindow):
             self._offer_refresh_modified_variants()
 
     def on_activated(self) -> None:
+        if self._open_thread is not None:
+            return
         if self.project is None:
             last_project = self.settings.value("video_manager/last_project", "", str)
             if last_project and (Path(last_project) / "video-project.json").is_file():
@@ -2999,8 +3251,16 @@ class MainWindow(QMainWindow):
             return
         if self.is_running:
             return
+        current_sig = _manifest_signature(self.project.root)
+        if (
+            current_sig is not None
+            and current_sig == self._manifest_sig
+            and self.video_tree.topLevelItemCount() == len(self.project.families())
+        ):
+            return
         try:
             self.project.reload()
+            self._manifest_sig = _manifest_signature(self.project.root)
             self.refresh_views()
         except Exception as exc:
             self.append_log(f"{tr('项目刷新失败：')}{exc}")
@@ -3141,6 +3401,13 @@ class MainWindow(QMainWindow):
             if event.type() == QEvent.Type.Resize:
                 self._position_detail_drawer()
             return super().eventFilter(watched, event)
+        if (
+            watched is getattr(self, "video_tree", None)
+            and event.type() in (QEvent.Type.Move, QEvent.Type.Resize)
+            and hasattr(self, "detail_drawer")
+            and self.detail_drawer.isVisible()
+        ):
+            self._position_detail_drawer()
         if watched in {
             getattr(self, "input_summary", None),
             getattr(self, "workflow_files", None),
@@ -3167,15 +3434,27 @@ class MainWindow(QMainWindow):
     def update_responsive_layout(self, width: int) -> None:
         if not hasattr(self, "library_actions"):
             return
+        # Measure actual required single-row width so long English labels wrap cleanly
+        # instead of clipping inside their buttons.
+        filter_needed = self.library_filter_row.sizeHint().width() + 20
+        actions_needed = self.library_action_row.sizeHint().width() + 24
+        available = max(0, width - 48)
         compact = width < 1180
-        if compact == getattr(self, "_compact_layout", None):
+        stack_rows = compact or (available < filter_needed + actions_needed)
+        # On English 1440px when stacked, keep filter + stat chips on row 0 and actions
+        # right-aligned on row 1 so no button label is ever clipped.
+        force_stack = stack_rows and not compact
+        prev_compact = getattr(self, "_compact_layout", None)
+        prev_stack = getattr(self, "_stacked_actions", None)
+        if compact == prev_compact and force_stack == prev_stack:
             return
         self._compact_layout = compact
+        self._stacked_actions = force_stack
         self.library_actions.setProperty("compact", compact)
         self.library_search_label.setVisible(True)
         self.library_version_label.setVisible(not compact)
         self.library_stats_label.setVisible(not compact)
-        self.library_filter_input.setMinimumWidth(120 if compact else 220)
+        self.library_filter_input.setMinimumWidth(120 if compact else 180)
         self.library_filter_input.setMaximumWidth(180 if compact else 320)
         self.attention_filter_combo.setVisible(compact)
         self.activate_button.setVisible(not compact)
@@ -3183,6 +3462,21 @@ class MainWindow(QMainWindow):
         for button in self.library_stat_buttons.values():
             button.setVisible(not compact)
             button.setMinimumWidth(56 if compact else 0)
+        self.library_actions_layout.removeWidget(self.library_filter_row)
+        self.library_actions_layout.removeWidget(self.library_action_row)
+        if force_stack:
+            self.library_actions_layout.addWidget(self.library_filter_row, 0, 0, 1, 2)
+            self.library_actions_layout.addWidget(
+                self.library_action_row,
+                1,
+                0,
+                1,
+                2,
+                Qt.AlignmentFlag.AlignRight,
+            )
+        else:
+            self.library_actions_layout.addWidget(self.library_filter_row, 0, 0)
+            self.library_actions_layout.addWidget(self.library_action_row, 0, 1)
         self.library_actions.style().unpolish(self.library_actions)
         self.library_actions.style().polish(self.library_actions)
         self._set_library_stat_counts(
@@ -3193,6 +3487,33 @@ class MainWindow(QMainWindow):
             int(self.library_stat_buttons["multi"].text().split()[-1]),
             int(self.library_stat_buttons["abnormal"].text().split()[-1]),
         )
+        # Re-check after count labels update (e.g. English long labels at 1440px).
+        if not compact and not force_stack:
+            actual_needed = (
+                self.library_filter_row.sizeHint().width()
+                + self.library_action_row.sizeHint().width()
+                + 40
+            )
+            if actual_needed > available:
+                self._stacked_actions = True
+                self.library_actions_layout.removeWidget(self.library_filter_row)
+                self.library_actions_layout.removeWidget(self.library_action_row)
+                self.library_actions_layout.addWidget(
+                    self.library_filter_row, 0, 0, 1, 2
+                )
+                self.library_actions_layout.addWidget(
+                    self.library_action_row,
+                    1,
+                    0,
+                    1,
+                    2,
+                    Qt.AlignmentFlag.AlignRight,
+                )
+        if hasattr(self, "detail_drawer") and self.detail_drawer.isVisible():
+            self.library_actions.updateGeometry()
+            self.library_panel.layout().activate()
+            self._position_detail_drawer()
+            QTimer.singleShot(0, self._position_detail_drawer)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         if self.is_running:
@@ -3239,159 +3560,254 @@ class MainWindow(QMainWindow):
 
     def refresh_views(self) -> None:
         self._displayed_drift_count = 0
-        self.video_tree.clear()
-        if self.project is None:
-            self.pending_button.setText(tr("待清理 (0)"))
-            self._set_library_stat_counts(0, 0, 0, 0, 0, 0)
-            self.library_stats_label.setText(tr("显示 0/0"))
-            self.video_tree.hide()
-            self.library_empty.setText(
-                tr("先新建或打开一个视频库\n\n可从 PPTX 提取，或导入外部视频自动匹配")
-            )
-            self.library_empty.show()
-            self._update_action_states()
-            return
+        # Preserve selection, collapsed families, and scroll offset across refresh.
+        prev_family_id, prev_variant_id = None, None
+        prev_item = self.video_tree.currentItem()
+        if prev_item is not None:
+            prev_family_id = prev_item.data(0, Qt.ItemDataRole.UserRole)
+            prev_variant_id = prev_item.data(1, Qt.ItemDataRole.UserRole)
+        collapsed_families = {
+            self.video_tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)
+            for i in range(self.video_tree.topLevelItemCount())
+            if not self.video_tree.topLevelItem(i).isExpanded()
+        }
+        prev_scroll = self.video_tree.verticalScrollBar().value()
+
+        self.video_tree.setUpdatesEnabled(False)
         try:
-            pending_count = len(self.project.pending_cleanup())
-        except Exception:
-            pending_count = 0
-        self.pending_button.setText(f"{tr('待清理 (')}{pending_count})")
-        has_families = bool(self.project.families())
-        self.video_tree.setVisible(has_families)
-        self.library_empty.setVisible(not has_families)
-        if not has_families:
-            self.library_empty.setText(
-                tr("视频库还是空的\n\n可归档 PPTX 高清视频，或导入外部视频创建视频族")
-            )
-        reference_counts: dict[str, int] = {}
-        for deck in self.project.decks():
-            for asset in deck.get("assets", []):
-                family_id = asset["family_id"]
-                reference_counts[family_id] = reference_counts.get(family_id, 0) + 1
-        review_tags_by_family: dict[str, set[str]] = {}
-        variant_statuses: dict[str, str] = {}
-        for family in self.project.families():
-            tags: set[str] = set()
-            if reference_counts.get(family["id"], 0) == 0:
-                tags.add("unlinked")
-            if len(family["variants"]) > 1:
-                tags.add("multi")
-            for variant in family["variants"]:
-                status = self.project.status(variant)
-                variant_statuses[variant["id"]] = status
-                if status == "metadata_drift":
-                    self._displayed_drift_count += 1
-                if status in {"missing", "modified"} or variant.get("probe_error"):
-                    tags.add("abnormal")
-                elif status == "metadata_drift":
+            self.video_tree.clear()
+            if self.project is None:
+                self.pending_button.setText(tr("待清理 (0)"))
+                self._set_library_stat_counts(0, 0, 0, 0, 0, 0)
+                self.library_stats_label.setText(tr("显示 0/0"))
+                self.video_tree.hide()
+                self.library_empty.setText(
+                    tr(
+                        "先新建或打开一个视频库\n\n可从 PPTX 提取，或导入外部视频自动匹配"
+                    )
+                )
+                self.library_empty.show()
+                self._update_action_states()
+                return
+            try:
+                pending_count = len(self.project.pending_cleanup())
+            except Exception:
+                pending_count = 0
+            self.pending_button.setText(f"{tr('待清理 (')}{pending_count})")
+            has_families = bool(self.project.families())
+            self.video_tree.setVisible(has_families)
+            self.library_empty.setVisible(not has_families)
+            if not has_families:
+                self.library_empty.setText(
+                    tr(
+                        "视频库还是空的\n\n可归档 PPTX 高清视频，或导入外部视频创建视频族"
+                    )
+                )
+            reference_counts: dict[str, int] = {}
+            for deck in self.project.decks():
+                for asset in deck.get("assets", []):
+                    family_id = asset["family_id"]
+                    reference_counts[family_id] = reference_counts.get(family_id, 0) + 1
+            review_tags_by_family: dict[str, set[str]] = {}
+            variant_statuses: dict[str, str] = {}
+            for family in self.project.families():
+                tags: set[str] = set()
+                if reference_counts.get(family["id"], 0) == 0:
+                    tags.add("unlinked")
+                if len(family["variants"]) > 1:
+                    tags.add("multi")
+                for variant in family["variants"]:
+                    status = self.project.status(variant)
+                    variant_statuses[variant["id"]] = status
+                    if status == "metadata_drift":
+                        self._displayed_drift_count += 1
+                    if status in {"missing", "modified"} or variant.get("probe_error"):
+                        tags.add("abnormal")
+                    elif status == "metadata_drift":
+                        tags.add("review")
+                if tags:
                     tags.add("review")
-            if tags:
-                tags.add("review")
-            review_tags_by_family[family["id"]] = tags
-        families = self.project.families()
-        family_count = len(families)
-        variant_count = sum(len(family["variants"]) for family in families)
-        review_count = sum("review" in tags for tags in review_tags_by_family.values())
-        unlinked_count = sum(
-            "unlinked" in tags for tags in review_tags_by_family.values()
-        )
-        multi_count = sum("multi" in tags for tags in review_tags_by_family.values())
-        abnormal_count = sum(
-            "abnormal" in tags for tags in review_tags_by_family.values()
-        )
-        self._set_library_stat_counts(
-            family_count,
-            variant_count,
-            review_count,
-            unlinked_count,
-            multi_count,
-            abnormal_count,
-        )
-        rows = []
-        for family in self._sorted_families():
-            source = self.project.source_variant(family)
-            source_id = source["id"]
-            width = source.get("width", 0)
-            height = source.get("height", 0)
-            duration = source.get("duration_sec", 0)
-            family_item = QTreeWidgetItem(
-                [
-                    family["name"],
-                    f"{width}×{height}" if width and height else tr("未识别"),
-                    _format_duration(duration) if duration else tr("未识别"),
-                    f"{source['size_bytes'] / 1024 / 1024:.1f} MB",
-                    f"{len(family.get('known_hashes', []))}{tr(' 个')}",
+                review_tags_by_family[family["id"]] = tags
+            families = self.project.families()
+            family_count = len(families)
+            variant_count = sum(len(family["variants"]) for family in families)
+            review_count = sum(
+                "review" in tags for tags in review_tags_by_family.values()
+            )
+            unlinked_count = sum(
+                "unlinked" in tags for tags in review_tags_by_family.values()
+            )
+            multi_count = sum(
+                "multi" in tags for tags in review_tags_by_family.values()
+            )
+            abnormal_count = sum(
+                "abnormal" in tags for tags in review_tags_by_family.values()
+            )
+            self._set_library_stat_counts(
+                family_count,
+                variant_count,
+                review_count,
+                unlinked_count,
+                multi_count,
+                abnormal_count,
+            )
+            if self._bold_font is None:
+                self._bold_font = QFont(self.video_tree.font())
+                self._bold_font.setBold(True)
+            bold_font = self._bold_font
+            rows = []
+            restore_item: QTreeWidgetItem | None = None
+            right_align = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            for family in self._sorted_families(variant_statuses=variant_statuses):
+                source = self.project.source_variant(family)
+                source_id = source["id"]
+                width = source.get("width", 0)
+                height = source.get("height", 0)
+                duration = source.get("duration_sec", 0)
+                fam_res = f"{width}×{height}" if width and height else tr("未识别")
+                fam_dur = _format_duration(duration) if duration else tr("未识别")
+                fam_size = f"{source['size_bytes'] / 1024 / 1024:.1f} MB"
+                fam_hashes = f"{len(family.get('known_hashes', []))}{tr(' 个')}"
+                fam_status = (
                     f"{len(family['variants'])}{tr(' 版本 · ')}"
-                    + f"{reference_counts.get(family['id'], 0)}{tr(' 引用')}",
-                    Path(source["path"]).parent.as_posix(),
-                ]
-            )
-            for column in range(self.video_tree.columnCount()):
-                font = family_item.font(column)
-                font.setBold(True)
-                family_item.setFont(column, font)
-                family_item.setToolTip(column, family_item.text(column))
-            family_item.setData(0, Qt.ItemDataRole.UserRole, family["id"])
-            family_item.setData(
-                0,
-                REVIEW_TAGS_ROLE,
-                ",".join(sorted(review_tags_by_family[family["id"]])),
-            )
-            rows.append(family_item)
-            variants = sorted(
-                family["variants"],
-                key=lambda variant: (
-                    variant["id"] == source_id,
-                    self.project._variant_quality_key(variant),
-                ),
-                reverse=True,
-            )
-            for variant in variants:
-                marker = (
-                    tr("高清源 · ") if variant["id"] == source_id else tr("候选 · ")
+                    + f"{reference_counts.get(family['id'], 0)}{tr(' 引用')}"
                 )
-                width = variant.get("width", 0)
-                height = variant.get("height", 0)
-                duration = variant.get("duration_sec", 0)
-                resolution = f"{width}×{height}" if width and height else tr("未识别")
-                duration_text = _format_duration(duration) if duration else tr("未识别")
-                size = f"{variant['size_bytes'] / 1024 / 1024:.1f} MB"
-                status = (
-                    tr("媒体不可读")
-                    if variant.get("probe_error")
-                    else {
-                        "available": tr("正常"),
-                        "missing": tr("丢失"),
-                        "modified": tr("已修改"),
-                        "metadata_drift": tr("待校验"),
-                    }[variant_statuses[variant["id"]]]
-                )
-                child = QTreeWidgetItem(
+                fam_dir = Path(source["path"]).parent.as_posix()
+                family_item = QTreeWidgetItem(
                     [
-                        f"{marker}{variant['label']}",
-                        resolution,
-                        duration_text,
-                        size,
-                        variant["sha256"][:8],
-                        status,
-                        variant["path"],
+                        family["name"],
+                        fam_res,
+                        fam_dur,
+                        fam_size,
+                        fam_hashes,
+                        fam_status,
+                        fam_dir,
                     ]
                 )
-                child.setData(0, Qt.ItemDataRole.UserRole, family["id"])
-                child.setData(1, Qt.ItemDataRole.UserRole, variant["id"])
                 for column in range(self.video_tree.columnCount()):
-                    child.setToolTip(column, child.text(column))
-                origins = variant.get("origin_paths", [])
-                if origins:
-                    child.setToolTip(
-                        6,
-                        f"{tr('库内：')}{variant['path']}\n{tr('来源：')}"
-                        + "\n".join(str(path) for path in origins),
+                    family_item.setFont(column, bold_font)
+                    family_item.setToolTip(column, family_item.text(column))
+                for num_col in (1, 2, 3, 4):
+                    family_item.setTextAlignment(num_col, right_align)
+                family_item.setData(0, Qt.ItemDataRole.UserRole, family["id"])
+                family_item.setData(
+                    0,
+                    REVIEW_TAGS_ROLE,
+                    ",".join(sorted(review_tags_by_family[family["id"]])),
+                )
+                family_item.setData(
+                    0,
+                    SEARCH_TEXT_ROLE,
+                    " ".join(
+                        (
+                            family["name"],
+                            fam_res,
+                            fam_dur,
+                            fam_size,
+                            fam_hashes,
+                            fam_status,
+                            fam_dir,
+                            " ".join(family.get("known_hashes", [])),
+                        )
+                    ).casefold(),
+                )
+                if prev_family_id == family["id"] and not prev_variant_id:
+                    restore_item = family_item
+                rows.append(family_item)
+                variants = sorted(
+                    family["variants"],
+                    key=lambda variant: (
+                        variant["id"] == source_id,
+                        self.project._variant_quality_key(variant),
+                    ),
+                    reverse=True,
+                )
+                for variant in variants:
+                    marker = (
+                        tr("高清源 · ") if variant["id"] == source_id else tr("候选 · ")
                     )
-                family_item.addChild(child)
-        self.video_tree.addTopLevelItems(rows)
-        self.video_tree.expandAll()
+                    width = variant.get("width", 0)
+                    height = variant.get("height", 0)
+                    duration = variant.get("duration_sec", 0)
+                    resolution = (
+                        f"{width}×{height}" if width and height else tr("未识别")
+                    )
+                    duration_text = (
+                        _format_duration(duration) if duration else tr("未识别")
+                    )
+                    size = f"{variant['size_bytes'] / 1024 / 1024:.1f} MB"
+                    raw_status = (
+                        "probe_error"
+                        if variant.get("probe_error")
+                        else variant_statuses[variant["id"]]
+                    )
+                    status = (
+                        tr("媒体不可读")
+                        if variant.get("probe_error")
+                        else {
+                            "available": tr("正常"),
+                            "missing": tr("丢失"),
+                            "modified": tr("已修改"),
+                            "metadata_drift": tr("待校验"),
+                        }[variant_statuses[variant["id"]]]
+                    )
+                    label_text = f"{marker}{variant['label']}"
+                    digest = variant["sha256"]
+                    child = QTreeWidgetItem(
+                        [
+                            label_text,
+                            resolution,
+                            duration_text,
+                            size,
+                            digest[:8],
+                            status,
+                            variant["path"],
+                        ]
+                    )
+                    child.setData(0, Qt.ItemDataRole.UserRole, family["id"])
+                    child.setData(1, Qt.ItemDataRole.UserRole, variant["id"])
+                    child.setData(5, STATUS_ROLE, raw_status)
+                    child.setData(
+                        0,
+                        SEARCH_TEXT_ROLE,
+                        " ".join(
+                            (
+                                label_text,
+                                resolution,
+                                duration_text,
+                                size,
+                                digest,
+                                status,
+                                variant["path"],
+                            )
+                        ).casefold(),
+                    )
+                    for num_col in (1, 2, 3, 4):
+                        child.setTextAlignment(num_col, right_align)
+                    for column in range(self.video_tree.columnCount()):
+                        child.setToolTip(column, child.text(column))
+                    origins = variant.get("origin_paths", [])
+                    if origins:
+                        child.setToolTip(
+                            6,
+                            f"{tr('库内：')}{variant['path']}\n{tr('来源：')}"
+                            + "\n".join(str(path) for path in origins),
+                        )
+                    family_item.addChild(child)
+                    if prev_variant_id == variant["id"]:
+                        restore_item = child
+            self.video_tree.addTopLevelItems(rows)
+            for item in rows:
+                item.setExpanded(
+                    item.data(0, Qt.ItemDataRole.UserRole) not in collapsed_families
+                )
+            if restore_item is not None:
+                self.video_tree.setCurrentItem(restore_item)
+        finally:
+            self.video_tree.setUpdatesEnabled(True)
         self._apply_library_filter()
+        if prev_scroll > 0:
+            self.video_tree.verticalScrollBar().setValue(prev_scroll)
 
     def archive_pptx_videos(self) -> None:
         if not self.require_project():
@@ -4765,8 +5181,21 @@ class MainWindow(QMainWindow):
             message,
         )
 
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and hasattr(self, "detail_drawer")
+            and self.detail_drawer.isVisible()
+        ):
+            self._close_detail_drawer()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.cancel_library_open()
         self.detail_media_player.stop()
+        self.detail_media_player.setSource(QUrl())
         if self.ai_thread is not None and self.ai_thread.isRunning():
             self.ai_ignore_result = True
             if self.ai_worker is not None:

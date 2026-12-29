@@ -150,8 +150,14 @@ def _referenced_office_images(archive: ZipFile, media_prefix: str) -> list[str]:
     return sorted(referenced)
 
 
-def _hamming_hex(left: str, right: str) -> int:
-    return (int(left, 16) ^ int(right, 16)).bit_count()
+def _similarity(
+    ratio_a: float, ratio_b: float, hash_a: int, hash_b: int
+) -> tuple[int, float] | None:
+    difference = abs(ratio_a - ratio_b) / max(ratio_a, ratio_b, 0.001)
+    if difference > 0.08:
+        return None
+    distance = (hash_a ^ hash_b).bit_count()
+    return (distance, difference) if distance <= 10 else None
 
 
 class ImageProject:
@@ -643,13 +649,14 @@ class ImageProject:
             if self._similar_pair_key(source, candidate) in ignored:
                 continue
             ratio = candidate["width"] / max(candidate["height"], 1)
-            ratio_diff = abs(source_ratio - ratio) / max(source_ratio, ratio, 0.001)
-            if ratio_diff > 0.08:
-                continue
-            distance = _hamming_hex(source["dhash"], candidate["dhash"])
-            if distance > 10:
-                continue
-            yield candidate, distance, ratio_diff
+            match = _similarity(
+                source_ratio,
+                ratio,
+                int(source["dhash"], 16),
+                int(candidate["dhash"], 16),
+            )
+            if match is not None:
+                yield (candidate, *match)
 
     def similar_candidates(
         self, asset_id: str, *, limit: int = 12
@@ -691,21 +698,63 @@ class ImageProject:
             "no_origin": not bool(asset.get("origins")),
         }
 
-    def health_counts(
+    def health_snapshot(
         self, *, min_width: int = 0, min_height: int = 0
-    ) -> dict[str, int]:
+    ) -> tuple[dict[str, int], dict[str, dict[str, bool]]]:
+        """Compute per-asset health flags and aggregate counts in a single pass."""
+        assets = self.assets()
         counts = {
-            "all": len(self.assets()),
+            "all": len(assets),
             "duplicate_origins": 0,
             "similar": 0,
             "undersized": 0,
             "no_origin": 0,
         }
-        for asset in self.assets():
-            for key, matched in self.asset_health(
-                asset["id"], min_width=min_width, min_height=min_height
-            ).items():
-                counts[key] += int(matched)
+        ignored = set(self.data.get("ignored_similar_pairs") or [])
+        similar_ids: set[str] = set()
+        # Precompute aspect ratio and integer dhash once per asset.
+        parsed = [
+            (
+                asset["id"],
+                asset["width"] / max(asset["height"], 1),
+                int(asset["dhash"], 16),
+                asset,
+            )
+            for asset in assets
+        ]
+        for i in range(len(parsed)):
+            id_a, ratio_a, hash_a, asset_a = parsed[i]
+            for j in range(i + 1, len(parsed)):
+                id_b, ratio_b, hash_b, asset_b = parsed[j]
+                if id_a in similar_ids and id_b in similar_ids:
+                    continue
+                if ignored and self._similar_pair_key(asset_a, asset_b) in ignored:
+                    continue
+                if _similarity(ratio_a, ratio_b, hash_a, hash_b) is not None:
+                    similar_ids.add(id_a)
+                    similar_ids.add(id_b)
+        by_id: dict[str, dict[str, bool]] = {}
+        for asset in assets:
+            aid = asset["id"]
+            flags = {
+                "duplicate_origins": len(asset.get("origins") or []) > 1,
+                "similar": aid in similar_ids,
+                "undersized": bool(
+                    (min_width and asset["width"] < min_width)
+                    or (min_height and asset["height"] < min_height)
+                ),
+                "no_origin": not bool(asset.get("origins")),
+            }
+            by_id[aid] = flags
+            for key, matched in flags.items():
+                if matched:
+                    counts[key] += 1
+        return counts, by_id
+
+    def health_counts(
+        self, *, min_width: int = 0, min_height: int = 0
+    ) -> dict[str, int]:
+        counts, _ = self.health_snapshot(min_width=min_width, min_height=min_height)
         return counts
 
     def health_report(self, *, verify_hashes: bool = False) -> dict[str, Any]:

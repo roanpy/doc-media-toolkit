@@ -60,6 +60,7 @@ from pptx_tools.appearance import (
     apply_sheet,
     is_light,
     navigation_icon,
+    register_theme_listener,
     set_appearance,
     source_sheet,
     themed_sheet,
@@ -813,21 +814,8 @@ class HelpDialog(QDialog):
         self.body.setObjectName("helpBody")
         self.body.setOpenExternalLinks(False)
         self.body.setAccessibleName("帮助正文" if language == "zh" else "Help content")
-        self.body.document().setDefaultStyleSheet(
-            themed_sheet(
-                """
-            body { color: #cbd5e1; font-size: 13px; line-height: 1.5; }
-            h2 { color: #f8fafc; font-size: 24px; margin: 4px 0 10px; }
-            h3 { color: #fb923c; font-size: 15px; margin: 18px 0 6px; }
-            p { margin: 0 0 10px; }
-            ul, ol { margin: 4px 0 12px 22px; }
-            li { margin-bottom: 6px; }
-            table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; }
-            td { border-bottom: 1px solid #26394d; padding: 8px; }
-            code { color: #dbeafe; background-color: #16283a; }
-            """
-            )
-        )
+        self._apply_body_style()
+        register_theme_listener(self, self._apply_body_style)
         content_layout.addWidget(self.body, 1)
         splitter.addWidget(content)
         splitter.setSizes([220, 700])
@@ -876,44 +864,44 @@ class HelpDialog(QDialog):
             self,
             """
             QDialog {
-                background: #07101a;
+                background: @window;
             }
             QLabel#helpEyebrow {
-                color: #f97316;
+                color: @accent;
                 font-size: 11px;
                 font-weight: 700;
                 letter-spacing: 1px;
             }
             QLabel#helpTitle {
-                color: #f8fafc;
+                color: @textPrimary;
                 font-size: 22px;
                 font-weight: 700;
             }
             QLabel#helpSubtitle {
-                color: #8fa2b8;
+                color: @textMuted;
                 font-size: 13px;
             }
             QFrame#helpNavigation, QFrame#helpContent {
-                background: #0d1926;
-                border: 1px solid #294057;
+                background: @surface;
+                border: 1px solid @border;
                 border-radius: 10px;
             }
             QLineEdit#helpSearch {
                 min-height: 34px;
                 padding: 0 10px;
-                color: #dce7f3;
-                background: #091522;
-                border: 1px solid #294057;
+                color: @textPrimary;
+                background: @surfaceRaised;
+                border: 1px solid @border;
                 border-radius: 8px;
                 font-size: 13px;
             }
             QLineEdit#helpSearch:focus {
-                border-color: #f97316;
+                border-color: @focus;
             }
             QTreeWidget#helpTopicTree {
                 background: transparent;
                 border: 0;
-                color: #c6d3e2;
+                color: @textSecondary;
                 font-size: 13px;
                 outline: 0;
             }
@@ -923,39 +911,39 @@ class HelpDialog(QDialog):
                 border-radius: 6px;
             }
             QTreeWidget#helpTopicTree::item:hover {
-                background: #122235;
+                background: @surfaceHover;
             }
             QTreeWidget#helpTopicTree::item:selected {
-                background: #193047;
+                background: @selection;
                 color: #ffffff;
-                border-left: 3px solid #f97316;
+                border-left: 3px solid @accent;
             }
             QLabel#helpNavigationHint {
-                color: #63778d;
+                color: @textMuted;
                 font-size: 11px;
             }
             QLabel#helpContext {
-                color: #71849a;
+                color: @textMuted;
                 font-size: 12px;
                 font-weight: 600;
             }
             QTextBrowser#helpBody {
                 background: transparent;
-                color: #cbd5e1;
+                color: @textSecondary;
                 border: 0;
                 padding: 2px 8px 8px 2px;
                 font-size: 13px;
             }
             QPushButton#helpCloseButton {
-                background: #122235;
-                color: #f8fafc;
-                border: 1px solid #35506a;
+                background: @surfaceInset;
+                color: @textPrimary;
+                border: 1px solid @borderStrong;
                 border-radius: 8px;
                 font-size: 13px;
                 font-weight: 600;
             }
             QPushButton#helpCloseButton:hover {
-                background: #193047;
+                background: @surfaceHover;
             }
             QScrollBar:vertical, QScrollBar:horizontal {
                 background: transparent;
@@ -965,13 +953,13 @@ class HelpDialog(QDialog):
             QScrollBar:vertical { width: 10px; margin: 4px 2px; }
             QScrollBar:horizontal { height: 10px; margin: 2px 4px; }
             QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
-                background: #334155;
+                background: @borderStrong;
                 border-radius: 5px;
                 min-height: 28px;
                 min-width: 28px;
             }
             QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {
-                background: #475569;
+                background: @textMuted;
             }
             QScrollBar::add-line, QScrollBar::sub-line,
             QScrollBar::add-page, QScrollBar::sub-page {
@@ -983,6 +971,28 @@ class HelpDialog(QDialog):
             """
             + SHARED_DIALOG_QSS,
         )
+
+    def _apply_body_style(self) -> None:
+        self.body.document().setDefaultStyleSheet(
+            themed_sheet(
+                """
+            body { color: @textSecondary; font-size: 13px; line-height: 1.55; }
+            h2 { color: @textPrimary; font-size: 22px; margin: 4px 0 10px; }
+            h3 { color: @accentText; font-size: 14px; margin: 18px 0 6px; }
+            p { margin: 0 0 10px; }
+            ul, ol { margin: 4px 0 12px 22px; }
+            li { margin-bottom: 6px; }
+            table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; }
+            td { border-bottom: 1px solid @divider; padding: 8px; }
+            code { color: @textPrimary; background-color: @surfaceInset; }
+            """
+            )
+        )
+        current = self.topic_tree.currentItem()
+        if current is not None:
+            title = current.data(0, Qt.ItemDataRole.UserRole)
+            if title and title in self.topics:
+                self.body.setHtml(self.topics[title])
 
     def _select_topic(self, title: str) -> None:
         item = self.topic_items.get(title) or next(iter(self.topic_items.values()))
@@ -1076,9 +1086,66 @@ class SettingsDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
-        title = QLabel("AI 与资源库设置" if language == "zh" else "AI and libraries")
+        title = QLabel(
+            "外观、资源库与 AI 设置"
+            if language == "zh"
+            else "Appearance, libraries and AI"
+        )
         title.setObjectName("dialogTitle")
         root.addWidget(title)
+
+        appearance_box = QFrame()
+        appearance_box.setObjectName("settingsSection")
+        appearance_form = QFormLayout(appearance_box)
+        appearance_form.setContentsMargins(14, 12, 14, 12)
+        appearance_form.setSpacing(10)
+        appearance_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        )
+        from pptx_tools.ui_theme import CleanComboBox
+
+        self.theme_select = CleanComboBox()
+        self.theme_select.addItem(
+            "深色（默认石墨蓝）" if language == "zh" else "Dark (Graphite Blue)", "dark"
+        )
+        self.theme_select.addItem(
+            "浅色（冷灰层次）" if language == "zh" else "Light (Slate Gray)", "light"
+        )
+        current_theme = "light" if is_light() else "dark"
+        self.theme_select.setCurrentIndex(
+            max(0, self.theme_select.findData(current_theme))
+        )
+        self.language_select = CleanComboBox()
+        self.language_select.addItem(
+            "跟随系统" if language == "zh" else "Follow system", ""
+        )
+        self.language_select.addItem("简体中文", "zh")
+        self.language_select.addItem("English", "en")
+        saved_lang = (
+            str(self.settings.value("ui/language", "", str) or "").strip().lower()
+        )
+        self.language_select.setCurrentIndex(
+            max(
+                0,
+                self.language_select.findData(
+                    saved_lang if saved_lang in {"zh", "en"} else ""
+                ),
+            )
+        )
+        lang_hint = QLabel(
+            "语言更改在下次启动时完全生效。"
+            if language == "zh"
+            else "Language changes fully apply on the next launch."
+        )
+        lang_hint.setObjectName("dialogSubtitle")
+        appearance_form.addRow(
+            "界面主题" if language == "zh" else "Theme", self.theme_select
+        )
+        appearance_form.addRow(
+            "界面语言" if language == "zh" else "Language", self.language_select
+        )
+        appearance_form.addRow("", lang_hint)
+        root.addWidget(appearance_box)
 
         ai_box = QFrame()
         ai_box.setObjectName("settingsSection")
@@ -1223,6 +1290,7 @@ class SettingsDialog(QDialog):
         cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         if save_button is not None:
             save_button.setText("保存" if language == "zh" else "Save")
+            save_button.setObjectName("settingsPrimaryButton")
         if cancel_button is not None:
             cancel_button.setText("取消" if language == "zh" else "Cancel")
         buttons.accepted.connect(self.accept)
@@ -1234,18 +1302,37 @@ class SettingsDialog(QDialog):
             SHARED_DIALOG_QSS
             + """
 QFrame#settingsSection {
-    background: #0d1926;
-    border: 1px solid #294057;
+    background: @surface;
+    border: 1px solid @border;
     border-radius: 8px;
 }
-QDialog QLabel { color: #cbd5e1; }
-QDialog QCheckBox { color: #cbd5e1; }
+QDialog QLabel { color: @textSecondary; }
+QDialog QLabel#dialogSubtitle { color: @textMuted; font-size: 11px; }
+QDialog QCheckBox { color: @textSecondary; }
+QDialog QComboBox {
+    min-height: 30px;
+    padding: 0 24px 0 8px;
+}
+QDialog QLineEdit {
+    min-height: 30px;
+    padding: 0 8px;
+}
 QDialog QTextEdit {
-    background: #0b1723;
-    color: #e2e8f0;
-    border: 1px solid #294057;
+    background: @surfaceRaised;
+    color: @textPrimary;
+    border: 1px solid @border;
     border-radius: 7px;
     padding: 6px;
+}
+QDialog QPushButton#settingsPrimaryButton {
+    background: @accent;
+    border-color: @accent;
+    color: #ffffff;
+    font-weight: 600;
+}
+QDialog QPushButton#settingsPrimaryButton:hover {
+    background: @accentHover;
+    border-color: @accentHover;
 }
 """,
         )
@@ -1366,6 +1453,8 @@ QDialog QTextEdit {
         from pptx_tools.ai_client import normalize_model_name
 
         values: dict[str, object] = {
+            "theme": str(self.theme_select.currentData() or "dark"),
+            "language": str(self.language_select.currentData() or ""),
             "base_url": self.base_url_input.text().strip(),
             "model": normalize_model_name(self.model_input.text()),
             "api_key": self.api_key_input.text().strip(),
@@ -1374,6 +1463,11 @@ QDialog QTextEdit {
             "video_library": self.video_library_input.text().strip(),
             "image_library": self.image_library_input.text().strip(),
         }
+        self.settings.setValue("ui/appearance", values["theme"])
+        if values["language"]:
+            self.settings.setValue("ui/language", values["language"])
+        else:
+            self.settings.remove("ui/language")
         self.settings.setValue("ai/base_url", values["base_url"])
         self.settings.setValue("ai/model", values["model"])
         self.settings.setValue("ai/vision_enabled", values["vision_enabled"])
@@ -1854,6 +1948,12 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         values = dialog.save_values()
+        target_theme = str(values.get("theme") or "")
+        if target_theme in {"light", "dark"} and (
+            (target_theme == "light") != is_light()
+        ):
+            set_appearance(target_theme)
+            self.update_appearance_icons()
         self.session_ai_api_key = str(values["api_key"])
         self._publish_ai_settings(values)
         for tool in self.embedded_tools:
@@ -1928,6 +2028,9 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def shutdown_tool_window(window: QMainWindow) -> None:
+        cancel_open = getattr(window, "cancel_library_open", None)
+        if cancel_open is not None:
+            cancel_open()
         timer = getattr(window, "preview_timer", None)
         if timer is not None and hasattr(timer, "stop"):
             timer.stop()
@@ -1994,58 +2097,62 @@ class MainWindow(QMainWindow):
             self,
             """
             QMainWindow#toolboxWindow {
-                background: #07101a;
+                background: @window;
             }
             QWidget#shellCentral {
-                background: #07101a;
+                background: @window;
             }
             QFrame#shellHeaderCard {
-                background: #07101a;
-                border: 0;
-                border-radius: 0;
+                background: @navigation;
+                border: 1px solid @divider;
+                border-radius: 10px;
             }
             QLabel#shellEyebrow {
-                color: #ff720d;
+                color: @accent;
                 font-size: 11px;
                 font-weight: 700;
                 letter-spacing: 0.12em;
             }
             QLabel#shellTitle {
-                color: #f8fafc;
+                color: @textPrimary;
                 font-size: 18px;
                 font-weight: 600;
             }
             QLabel#shellSubtitle {
-                color: #8fa4ba;
+                color: @textMuted;
                 font-size: 12px;
             }
             QPushButton#toolSwitchButton {
-                background: transparent;
-                color: #b1c1d2;
-                border: 1px solid transparent;
+                background: @surfaceInset;
+                color: @textSecondary;
+                border: 1px solid @border;
                 border-radius: 8px;
-                padding: 0;
+                padding: 0 4px;
                 font-size: 12px;
                 font-weight: 600;
             }
             QPushButton#toolSwitchButton:hover {
-                background: #162536;
-                color: #f8fafc;
+                background: @surfaceHover;
+                border-color: @borderStrong;
+                color: @textPrimary;
             }
             QPushButton#toolSwitchButton:checked {
                 color: #ffffff;
-                background: #f97316;
-                border-color: transparent;
+                background: @accent;
+                border-color: @accent;
             }
-            QPushButton#toolSwitchButton:pressed { background: #ea580c; color: white; }
+            QPushButton#toolSwitchButton:pressed {
+                background: @accentPressed;
+                color: #ffffff;
+            }
             QPushButton#toolSwitchButton:focus, QPushButton#shellHelpButton:focus,
             QPushButton#shellThemeButton:focus, QPushButton#shellSettingsButton:focus {
-                border: 2px solid #75baff;
+                border: 2px solid @focus;
             }
             QPushButton#shellHelpButton, QPushButton#shellThemeButton, QPushButton#shellSettingsButton {
-                color: #cbd5e1;
+                color: @textSecondary;
                 background: transparent;
-                border: 0;
+                border: 1px solid transparent;
                 border-radius: 8px;
                 padding: 0;
                 min-width: 40px;
@@ -2054,19 +2161,20 @@ class MainWindow(QMainWindow):
                 max-height: 40px;
             }
             QPushButton#shellHelpButton:hover, QPushButton#shellThemeButton:hover, QPushButton#shellSettingsButton:hover {
-                background: #122235;
-                color: #f8fafc;
+                background: @surfaceHover;
+                border-color: @border;
+                color: @textPrimary;
             }
             QTabWidget#toolTabs {
-                background: #07101a;
+                background: @window;
             }
             QTabWidget#toolTabs::pane {
-                background: #07101a;
+                background: @window;
                 border: 0;
                 top: -1px;
             }
             QTabBar#toolTabBar {
-                background: #07101a;
+                background: @window;
             }
             QTabBar#toolTabBar::tab {
                 width: 0;
@@ -2076,9 +2184,9 @@ class MainWindow(QMainWindow):
                 border: 0;
             }
             QLabel#toolLoadError {
-                color: #f8fafc;
-                background: #121a24;
-                border: 1px solid #334155;
+                color: @textPrimary;
+                background: @surface;
+                border: 1px solid @borderStrong;
                 border-radius: 8px;
                 padding: 16px;
             }

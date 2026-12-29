@@ -1286,8 +1286,10 @@ class DesktopLifecycleTest(unittest.TestCase):
         window.close()
         restored = ToolboxMainWindow()
         self.addCleanup(restored.close)
-        self.assertIn("#d7e0eb", restored.styleSheet())
-        self.assertIn("#bc4800", restored.styleSheet())
+        from pptx_tools.appearance import semantic_hex
+
+        self.assertIn(semantic_hex("window", "light"), restored.styleSheet())
+        self.assertIn(semantic_hex("accent", "light"), restored.styleSheet())
         self.assertFalse(restored.theme_button.icon().isNull())
 
     def test_switching_tabs_preserves_window_and_settings(self) -> None:
@@ -3869,6 +3871,289 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
             self.assertEqual(size, len(b"compressed"))
             self.assertFalse(skipped)
             self.assertEqual(reason, "")
+
+    def test_semantic_palette_contrast_and_layer_order(self) -> None:
+        from pptx_tools.appearance import SEMANTIC_PALETTE
+
+        def lum(hex_c: str) -> float:
+            rgb = QColor(hex_c).getRgbF()[:3]
+            lin = [
+                c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb
+            ]
+            return sum(v * w for v, w in zip(lin, (0.2126, 0.7152, 0.0722)))
+
+        def ratio(fg: str, bg: str) -> float:
+            low, high = sorted((lum(fg), lum(bg)))
+            return (high + 0.05) / (low + 0.05)
+
+        pairs = (
+            ("textPrimary", "window"),
+            ("textPrimary", "surface"),
+            ("textPrimary", "sidebar"),
+            ("textPrimary", "tableGroup"),
+            ("textSecondary", "surface"),
+            ("textSecondary", "surfaceInset"),
+            ("textSecondary", "tableHeader"),
+            ("textMuted", "canvas"),
+            ("textMuted", "sidebar"),
+            ("textMuted", "surface"),
+            ("textMuted", "tableGroup"),
+            ("textMuted", "tableRow"),
+            ("accentText", "accentTint"),
+            ("#ffffff", "accent"),
+            ("#ffffff", "accentHover"),
+            ("#ffffff", "selection"),
+            ("success", "tableRow"),
+            ("warning", "tableRow"),
+            ("danger", "tableRow"),
+            ("success", "tableGroup"),
+            ("warning", "tableGroup"),
+            ("danger", "tableGroup"),
+            ("disabledText", "disabledBg"),
+        )
+        for mode, palette in SEMANTIC_PALETTE.items():
+            self.assertLess(
+                lum(palette["canvas"]),
+                lum(palette["sidebar"]),
+                f"{mode}: canvas must be darker than sidebar",
+            )
+            self.assertLess(
+                lum(palette["sidebar"]),
+                lum(palette["surface"]),
+                f"{mode}: sidebar must be darker than surface",
+            )
+            for fg, bg in pairs:
+                fg_hex = fg if fg.startswith("#") else palette[fg]
+                bg_hex = bg if bg.startswith("#") else palette[bg]
+                self.assertGreaterEqual(
+                    ratio(fg_hex, bg_hex),
+                    4.5,
+                    f"{mode} {fg}({fg_hex}) on {bg}({bg_hex}) < 4.5:1",
+                )
+
+    def test_theme_switch_does_not_reload_libraries_or_alter_media_pixels(
+        self,
+    ) -> None:
+        from pptx_tools.appearance import set_appearance
+
+        self.addCleanup(set_appearance, "dark")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vproj = VideoProject.create(root / "vid")
+            iproj = ImageProject.create(root / "img")
+            video_win = VideoLibraryMainWindow()
+            image_win = ImageLibraryMainWindow()
+            wm_win = MainWindow()
+            self.addCleanup(video_win.close)
+            self.addCleanup(image_win.close)
+            self.addCleanup(wm_win.close)
+            video_win.open_project(vproj.root, report_errors=False)
+            image_win.open_project(iproj.root, report_errors=False)
+
+            sample_png = root / "sample.png"
+            Image.new("RGB", (64, 48), (42, 118, 194)).save(sample_png)
+            wm_win.input_paths = [sample_png]
+            wm_win.preview_background_select.setCurrentIndex(1)
+            wm_win.current_preview = PreviewArtifacts(
+                temp_root=None,
+                source_key=("px", 0, 0),
+                original_paths=[sample_png],
+                preview_paths=[sample_png],
+                total_pages=1,
+            )
+            wm_win.resize(1280, 800)
+            wm_win.show()
+            QApplication.processEvents()
+            wm_win.update_preview_display()
+            px = wm_win.preview_image_label.grab()
+            self.assertFalse(px.isNull())
+            px_img = px.toImage()
+            before_px = px_img.pixelColor(px_img.width() // 2, px_img.height() // 2)
+            before_bg = wm_win.sample_preview_theme()["key"]
+
+            with (
+                patch.object(VideoProject, "reload") as v_reload,
+                patch.object(VideoProject, "open") as v_open,
+                patch.object(ImageProject, "reload") as i_reload,
+                patch.object(ImageProject, "open") as i_open,
+            ):
+                for mode in ("light", "dark", "light", "dark"):
+                    set_appearance(mode)
+                    QApplication.processEvents()
+                v_reload.assert_not_called()
+                v_open.assert_not_called()
+                i_reload.assert_not_called()
+                i_open.assert_not_called()
+
+            after_img = wm_win.preview_image_label.grab().toImage()
+            after_px = after_img.pixelColor(
+                after_img.width() // 2, after_img.height() // 2
+            )
+            self.assertEqual(before_px.rgb(), after_px.rgb())
+            self.assertEqual(wm_win.sample_preview_theme()["key"], before_bg)
+
+    def test_video_library_preserves_state_and_skips_unchanged_reactivation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = VideoProject.create(Path(tmp) / "vid")
+            for idx in range(2):
+                project.families().append(
+                    {
+                        "id": f"f-{idx}",
+                        "name": f"Family {idx}",
+                        "source_variant_id": f"v-{idx}",
+                        "active_variant_id": f"v-{idx}",
+                        "known_hashes": [f"{idx}" * 64],
+                        "source_hashes": [f"{idx}" * 64],
+                        "variants": [
+                            {
+                                "id": f"v-{idx}",
+                                "label": f"Clip {idx}",
+                                "path": f"media/c{idx}.mp4",
+                                "sha256": f"{idx}" * 64,
+                                "size_bytes": 100,
+                            }
+                        ],
+                    }
+                )
+            project.save()
+            window = VideoLibraryMainWindow()
+            self.addCleanup(window.close)
+            window.open_project(project.root, report_errors=False)
+            window.video_tree.topLevelItem(0).setExpanded(False)
+            window.video_tree.setCurrentItem(window.video_tree.topLevelItem(1))
+            window.refresh_views()
+            self.assertFalse(window.video_tree.topLevelItem(0).isExpanded())
+            self.assertEqual(
+                window.video_tree.currentItem().data(0, Qt.ItemDataRole.UserRole),
+                "f-1",
+            )
+            with patch.object(window.project, "reload") as reload_mock:
+                window.on_activated()
+                reload_mock.assert_not_called()
+
+    def test_shell_shutdown_discards_pending_library_opens(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = VideoProject.create(Path(tmp) / "test")
+            window = VideoLibraryMainWindow()
+            self.addCleanup(window.close)
+            previous = window.project
+            window.open_project_async(project.root, report_errors=False)
+            window.open_project_async(project.root, report_errors=False)
+            ToolboxMainWindow.shutdown_tool_window(window)
+            QApplication.processEvents()
+            self.assertIsNone(window._open_thread)
+            self.assertIsNone(window._pending_open)
+            self.assertIs(window.project, previous)
+
+    def test_video_library_async_open_ignores_stale_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = VideoProject.create(root / "first", "First")
+            second = VideoProject.create(root / "second", "Second")
+            window = VideoLibraryMainWindow()
+            self.addCleanup(window.close)
+            window.open_project_async(first.root, report_errors=False)
+            window.open_project_async(second.root, report_errors=False)
+            deadline = time.monotonic() + 5
+            while window._open_thread is not None and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.01)
+            self.assertIsNone(window._open_thread)
+            self.assertIsNotNone(window.project)
+            self.assertEqual(window.project.root, second.root)
+
+    def test_image_library_filters_reuse_cached_health_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_path = root / "sample.png"
+            Image.new("RGB", (64, 64), (80, 120, 160)).save(img_path)
+            project = ImageProject.create(root / "images")
+            project.import_paths([img_path], category="Demo")
+            window = ImageLibraryMainWindow()
+            self.addCleanup(window.close)
+            window.open_project(project.root, report_errors=False)
+            with patch.object(
+                window.project, "health_snapshot", wraps=window.project.health_snapshot
+            ) as snap:
+                window.library_filter_input.setText("sample")
+                window.library_filter_input.clear()
+                window._filter_by_health("duplicate_origins")
+                window._filter_by_health("all")
+                snap.assert_not_called()
+
+    def test_settings_dialog_theme_and_language_roundtrip(self) -> None:
+        from pptx_tools.gui import SettingsDialog
+        from pptx_tools.language import detect_language as detect_lang
+
+        settings = toolkit_settings()
+        self.addCleanup(settings.remove, "ui/language")
+        self.addCleanup(settings.remove, "ui/appearance")
+        dialog = SettingsDialog("zh", "")
+        self.addCleanup(dialog.close)
+        dialog.theme_select.setCurrentIndex(dialog.theme_select.findData("light"))
+        dialog.language_select.setCurrentIndex(dialog.language_select.findData("en"))
+        values = dialog.save_values()
+        self.assertEqual(values["theme"], "light")
+        self.assertEqual(values["language"], "en")
+        self.assertEqual(settings.value("ui/appearance"), "light")
+        self.assertEqual(settings.value("ui/language"), "en")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PPTX_TOOLS_LANG", None)
+            self.assertEqual(detect_lang("PPTX_TOOLS_LANG"), "en")
+        with patch.dict(os.environ, {"PPTX_TOOLS_LANG": "zh"}, clear=False):
+            self.assertEqual(detect_lang("PPTX_TOOLS_LANG"), "zh")
+
+    def test_viewport_matrix_zh_and_en_no_overflow(self) -> None:
+        sizes = ((960, 620), (1024, 680), (1280, 720), (1440, 900), (1920, 1080))
+        control_types = (
+            QAbstractButton,
+            QAbstractSlider,
+            QAbstractSpinBox,
+            QComboBox,
+            QLineEdit,
+        )
+        for lang in ("zh", "en"):
+            with patch.dict(os.environ, {"PPTX_TOOLS_LANG": lang}):
+                set_language(lang)
+                window = ToolboxMainWindow()
+                try:
+                    window.show()
+                    for width, height in sizes:
+                        window.resize(width, height)
+                        QApplication.processEvents()
+                        for tab_index in range(window.tabs.count()):
+                            window.tabs.setCurrentIndex(tab_index)
+                            QApplication.processEvents()
+                            page = window.tabs.currentWidget()
+                            for control in page.findChildren(QWidget):
+                                if not isinstance(control, control_types):
+                                    continue
+                                if not control.isVisibleTo(page) or control.isWindow():
+                                    continue
+                                parent = control.parentWidget()
+                                if (
+                                    parent is None
+                                    or isinstance(parent, QAbstractScrollArea)
+                                    or isinstance(
+                                        parent.parentWidget(), QAbstractScrollArea
+                                    )
+                                ):
+                                    continue
+                                origin = control.mapTo(page, QPoint(0, 0))
+                                self.assertLessEqual(
+                                    origin.x() + control.width(),
+                                    page.width() + 1,
+                                    f"{lang} {tab_index} {width}x{height} {control.objectName()}",
+                                )
+                                self.assertLessEqual(
+                                    origin.y() + control.height(),
+                                    page.height() + 1,
+                                    f"{lang} {tab_index} {width}x{height} {control.objectName()}",
+                                )
+                finally:
+                    window.close()
 
 
 if __name__ == "__main__":
