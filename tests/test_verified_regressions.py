@@ -1244,7 +1244,12 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(watermark.sample_preview_theme()["key"], "auto")
         self.assertTrue(watermark.preview_actions_widget.isHidden())
         self.assertTrue(watermark.sample_caption.isVisible())
-        self.assertTrue(watermark.preview_image_label_secondary.isHidden())
+        self.assertTrue(watermark.preview_image_label_secondary.isVisible())
+        self.assertEqual(watermark.preview_image_label._sample_theme["key"], "white")
+        self.assertEqual(
+            watermark.preview_image_label_secondary._sample_theme["key"], "black"
+        )
+        self.assertTrue(watermark.preview_background_select.isHidden())
         self.assertEqual(
             watermark.left_pane.geometry().right() + 1, watermark.center_pane.x()
         )
@@ -1253,6 +1258,9 @@ class DesktopLifecycleTest(unittest.TestCase):
         )
         self.assertEqual(compression.body_layout.spacing(), 0)
         watermark.watermark_text_input.setText("retain")
+        watermark.preview_layout_select.setCurrentIndex(1)
+        self.assertTrue(watermark.preview_image_label_secondary.isHidden())
+        self.assertTrue(watermark.preview_background_select.isVisible())
         watermark.preview_background_select.setCurrentIndex(1)
         original = [tool.widget.styleSheet() for tool in window.embedded_tools]
         with tempfile.TemporaryDirectory() as tmp:
@@ -1874,6 +1882,15 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertEqual(window.preview_thumbnail_list.count(), 3)
             self.assertFalse(window.preview_image_label_secondary.isHidden())
             self.assertEqual(window.preview_page_label.text(), "1-2 / 8")
+            window.change_preview_page(1)
+            self.assertEqual(window.current_preview_page, 2)
+            self.assertTrue(window.preview_image_label_secondary.isHidden())
+            self.assertFalse(window.preview_next_button.isEnabled())
+            window.change_preview_page(-1)
+            self.assertEqual(window.current_preview_page, 0)
+            window.preview_layout_select.setCurrentIndex(1)
+            self.assertTrue(window.preview_image_label_secondary.isHidden())
+            window.preview_layout_select.setCurrentIndex(0)
             window.update_preview_geometry()
             self.assertLessEqual(
                 (window.preview_image_label.height() * 2)
@@ -1908,6 +1925,20 @@ class DesktopLifecycleTest(unittest.TestCase):
             window.update_preview_display()
             self.assertEqual(window.preview_group_size(), 1)
             self.assertTrue(window.preview_image_label_secondary.isHidden())
+            window.preview_layout_select.setCurrentIndex(2)
+            self.assertTrue(window.preview_background_select.isHidden())
+            self.assertFalse(window.preview_image_label_secondary.isHidden())
+            self.assertLess(
+                window.preview_image_label_secondary.width(),
+                window.preview_image_label.width(),
+            )
+            window.preview_layout_select.setCurrentIndex(0)
+            window.current_preview.preview_paths = [*preview_paths, mixed_paths[1]]
+            window.current_preview_page = 3
+            window.change_preview_page(-1)
+            self.assertEqual(window.current_preview_page, 2)
+            window.change_preview_page(-1)
+            self.assertEqual(window.current_preview_page, 0)
 
             portrait_paths = []
             for index in range(2):
@@ -1952,7 +1983,7 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(window.preview_thumbnail_list.count(), 1)
         window.input_paths.clear()
         window.clear_preview(window.text["preview_waiting"])
-        self.assertTrue(window.preview_image_label_secondary.isHidden())
+        self.assertFalse(window.preview_image_label_secondary.isHidden())
         self.assertTrue(window.preview_thumbnail_list.isHidden())
         window.resize(960, 652)
         window.show()
@@ -1969,6 +2000,10 @@ class DesktopLifecycleTest(unittest.TestCase):
     def test_watermark_english_mode_localizes_preview_and_file_controls(self) -> None:
         with patch("pptx_output_watermark.gui.detect_language", return_value="en"):
             window = MainWindow()
+        self.assertEqual(
+            [window.preview_layout_select.itemText(i) for i in range(3)],
+            ["Auto", "Single", "Two pages"],
+        )
         self.assertEqual(
             window.preview_thumbnail_list.item(0).text(),
             "Select a file to show page thumbnails",
