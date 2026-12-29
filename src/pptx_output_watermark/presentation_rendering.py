@@ -12,6 +12,8 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
+from pptx_tools.runtime_paths import absolute_env_path, executable_override
+
 from . import libreoffice_runner
 from . import keynote_runner
 from . import pages_runner
@@ -118,17 +120,15 @@ def _wps_executable_candidates() -> list[Path]:
         "PPTX_OUTPUT_WATERMARK_WPS",
         "PPTX_OUTPUT_WATERMARK_WPP",
     ):
-        override = os.environ.get(env_name, "").strip()
+        override = executable_override(env_name)
         if override:
-            candidates.append(Path(override).expanduser())
+            candidates.append(override)
 
     if sys.platform == "win32":
-        appdata = os.environ.get("APPDATA", "").strip()
-        localappdata = os.environ.get("LOCALAPPDATA", "").strip()
-        for root in (appdata, localappdata):
-            if not root:
+        for key in ("APPDATA", "LOCALAPPDATA"):
+            root_path = absolute_env_path(key)
+            if not root_path:
                 continue
-            root_path = Path(root)
             candidates.extend(
                 [
                     root_path / "kingsoft" / "office6" / "wpp.exe",
@@ -142,7 +142,7 @@ def _wps_executable_candidates() -> list[Path]:
                 candidates.extend(wps_root.glob("**/office6/wpp.exe"))
 
         for env_name in ("ProgramFiles", "ProgramFiles(x86)"):
-            root = os.environ.get(env_name, "").strip()
+            root = absolute_env_path(env_name)
             if not root:
                 continue
             candidates.extend(
@@ -167,7 +167,7 @@ def _wps_executable_candidates() -> list[Path]:
         if resolved in seen:
             continue
         seen.add(resolved)
-        if resolved.exists():
+        if resolved.is_absolute() and resolved.is_file():
             result.append(resolved)
     return result
 
@@ -633,7 +633,7 @@ def convert_document_to_pdf(
                     f"COM engine reported success, but output file {output_path.name} was missing afterwards."
                 )
     soffice_path = libreoffice_runner.resolve_soffice_path()
-    soffice_exists = os.path.exists(soffice_path)
+    soffice_exists = os.path.isfile(soffice_path)
     disabled, disabled_reason = libreoffice_runner.conversion_disabled()
 
     libreoffice_failed = False

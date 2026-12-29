@@ -67,14 +67,13 @@ def main() -> None:
                 if n.startswith("ppt/media/") and n.lower().endswith((".jpg", ".jpeg"))
             ]
             for name in names[:12]:  # cap per deck to keep runtime sane
-                extracted = work / Path(name).name
+                # Never use archive member names as local paths or sweep outputs.
+                extracted = work / "source.jpg"
                 extracted.write_bytes(zf.read(name))
                 for item in sweep(extracted, work):
                     item["deck"] = pptx.stem
                     item["image"] = Path(name).name
                     all_rows.append(item)
-                for f in work.glob("q*.jpg"):
-                    f.unlink()
 
     lines = [
         "# JPEG quality calibration sweep",

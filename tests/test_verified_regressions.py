@@ -1128,7 +1128,23 @@ class DesktopLifecycleTest(unittest.TestCase):
                     ("no_origin", 1),
                 ):
                     window._filter_by_health(key)
-                    self.assertEqual(window.tree.topLevelItemCount(), expected)
+                    self.assertEqual(window.tree.topLevelItemCount(), 3)
+                    visible = [
+                        window.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)
+                        for i in range(3)
+                        if not window.tree.topLevelItem(i).isHidden()
+                    ]
+                    self.assertEqual(len(visible), expected)
+                    self.assertCountEqual(
+                        visible,
+                        [
+                            aid
+                            for aid, flags in project.health_snapshot(
+                                min_width=16, min_height=16
+                            )[1].items()
+                            if flags[key]
+                        ],
+                    )
                     self.assertEqual(window.health_filter_combo.currentData(), key)
                 window._filter_by_health("all")
                 window.tree.setCurrentItem(window.tree.topLevelItem(0))
@@ -2824,7 +2840,9 @@ class DesktopLifecycleTest(unittest.TestCase):
         )
         self.assertFalse(family.isHidden())
         self.assertTrue(other.isHidden())
+        window.video_tree.setCurrentItem(variant)
         window.library_filter_input.setText("没有这个视频")
+        self.assertIsNone(window.video_tree.currentItem())
         self.assertTrue(window.video_tree.isHidden())
         self.assertFalse(window.library_empty.isHidden())
         self.assertIn("没有符合当前条件", window.library_empty.text())
@@ -3095,6 +3113,17 @@ class DesktopLifecycleTest(unittest.TestCase):
         show_error.assert_called_once_with("permission denied")
         window.close()
 
+    def test_video_library_backup_wins_over_unrelated_nested_library(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = VideoProject.create(Path(tmp) / "outer")
+            project.save()
+            VideoProject.create(project.root / "nested")
+            project.manifest_path.unlink()
+            for entry in (project.root, project.manifest_path):
+                self.assertEqual(
+                    VideoLibraryMainWindow._resolve_project_root(entry), project.root
+                )
+
     def test_video_library_switches_to_nested_copy_and_resets_old_ui(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -3105,6 +3134,7 @@ class DesktopLifecycleTest(unittest.TestCase):
             window = VideoLibraryMainWindow()
             try:
                 window.open_project(first.root)
+                window._filter_library_by_stat("abnormal")
                 window.library_filter_input.setText("old filter")
                 window.detail_drawer.show()
                 with (
@@ -3127,6 +3157,7 @@ class DesktopLifecycleTest(unittest.TestCase):
                 )
                 self.assertEqual(window.library_filter_input.text(), "")
                 self.assertTrue(window.library_stat_buttons["all"].isChecked())
+                self.assertEqual(window.attention_filter_combo.currentData(), "all")
                 self.assertTrue(window.detail_drawer.isHidden())
                 self.assertIn(str(copied.resolve()), window.log_shelf.text())
             finally:
@@ -4165,11 +4196,25 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
             with patch.object(
                 window.project, "health_snapshot", wraps=window.project.health_snapshot
             ) as snap:
+                row = window.tree.topLevelItem(0)
+                window.tree.setCurrentItem(row)
                 window.library_filter_input.setText("sample")
+                self.assertIs(window.tree.currentItem(), row)
+                window.library_filter_input.setText("no match")
+                self.assertIsNone(window.tree.currentItem())
+                self.assertFalse(window.delete_button.isEnabled())
                 window.library_filter_input.clear()
+                self.assertIs(window.tree.topLevelItem(0), row)
                 window._filter_by_health("duplicate_origins")
+                self.assertTrue(window.tree.isHidden())
                 window._filter_by_health("all")
                 snap.assert_not_called()
+            window.library_filter_input.setText("no match")
+            window._filter_by_health("no_origin")
+            window._set_project(project)
+            self.assertEqual(window.library_filter_input.text(), "")
+            self.assertEqual(window.health_filter_combo.currentData(), "all")
+            self.assertFalse(window.tree.isHidden())
 
     def test_settings_dialog_theme_and_language_roundtrip(self) -> None:
         from pptx_tools.gui import SettingsDialog

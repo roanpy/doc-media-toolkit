@@ -46,13 +46,19 @@ def _find_defender() -> str | None:
     if direct:
         return direct
     program_data = os.environ.get("ProgramData")
-    if not program_data:
+    if (
+        not program_data
+        or not Path(program_data).is_absolute()
+        or ".." in Path(program_data).parts
+    ):
         return None
     root = Path(program_data) / "Microsoft" / "Windows Defender" / "Platform"
     if not root.is_dir():
         return None
-    candidates = sorted(root.glob("*/MpCmdRun.exe"), reverse=True)
-    return str(candidates[0]) if candidates else None
+    for candidate in sorted(root.glob("*/MpCmdRun.exe"), reverse=True):
+        if candidate.is_file() and candidate.resolve().is_relative_to(root.resolve()):
+            return str(candidate.resolve())
+    return None
 
 
 def find_scanner(explicit: str | None = None) -> tuple[str | None, str | None]:

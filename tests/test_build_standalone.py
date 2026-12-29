@@ -20,6 +20,22 @@ from scripts.build_standalone import (
 
 
 class StandaloneBuildTests(unittest.TestCase):
+    def test_defender_search_rejects_relative_roots_and_directories(self):
+        from scripts.scan_release_artifact import _find_defender
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("shutil.which", return_value=None),
+        ):
+            tool = Path(tmp) / "Microsoft/Windows Defender/Platform/1/MpCmdRun.exe"
+            tool.parent.mkdir(parents=True)
+            tool.touch()
+            (tool.parents[1] / "2/MpCmdRun.exe").mkdir(parents=True)
+            with patch.dict(os.environ, {"ProgramData": tmp}):
+                self.assertEqual(_find_defender(), str(tool.resolve()))
+            with patch.dict(os.environ, {"ProgramData": "."}):
+                self.assertIsNone(_find_defender())
+
     def test_gui_and_cli_exclude_unused_pillow_math(self) -> None:
         from scripts import build_standalone as build
 

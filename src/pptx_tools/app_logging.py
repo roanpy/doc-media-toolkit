@@ -3,13 +3,15 @@ from __future__ import annotations
 import logging
 import json
 import os
+import stat
 import sys
-import tempfile
 import threading
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlparse
+
+from .runtime_paths import absolute_env_path
 
 
 APP_DIR_NAME = "Doc Media Toolkit"
@@ -41,9 +43,9 @@ def log_directory() -> Path:
     if sys.platform == "darwin":
         root = Path.home() / "Library" / "Application Support"
     elif os.name == "nt":
-        root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        root = absolute_env_path("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
     else:
-        root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+        root = absolute_env_path("XDG_STATE_HOME") or Path.home() / ".local" / "state"
     return root / app_dir_name() / "logs"
 
 
@@ -51,19 +53,40 @@ def application_data_directory() -> Path:
     return log_directory().parent
 
 
-def configure_app_logging() -> Path:
+def prepare_log_directory() -> Path:
     directory = log_directory()
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        log_path = directory / "app.log"
-    except OSError:
-        directory = Path(tempfile.gettempdir()) / app_dir_name() / "logs"
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            log_path = directory / "app.log"
-        except OSError:
-            log_path = Path(tempfile.gettempdir()) / "doc_media_toolkit_app.log"
+    for folder in (directory.parent, directory):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError("Log directory must not be a link")
+    return directory
 
+
+def _private_log_fd(path: str, flags: int) -> int:
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if os.path.islink(path):
+        raise OSError("Log file must not be a link")
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("Log file must be a single regular file")
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+
+class _AppLogHandler(RotatingFileHandler):
+    def _open(self):
+        return open(self.baseFilename, "a", encoding="utf-8", opener=_private_log_fd)
+
+
+def configure_app_logging() -> Path:
+    log_path = log_directory() / "app.log"
     root = logging.getLogger(LOGGER_NAMES[0])
     handler = next(
         (
@@ -75,23 +98,13 @@ def configure_app_logging() -> Path:
     )
     if handler is None:
         try:
-            handler = RotatingFileHandler(
+            prepare_log_directory()
+            handler = _AppLogHandler(
                 log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
             )
         except OSError:
-            try:
-                fallback_path = (
-                    Path(tempfile.gettempdir()) / f"doc_media_toolkit_{os.getpid()}.log"
-                )
-                handler = RotatingFileHandler(
-                    fallback_path,
-                    maxBytes=1 * 1024 * 1024,
-                    backupCount=1,
-                    encoding="utf-8",
-                )
-                log_path = fallback_path
-            except OSError:
-                handler = logging.StreamHandler(sys.stderr)
+            # Do not fall back to a predictable file in a shared temporary directory.
+            handler = logging.StreamHandler(sys.stderr)
 
         handler.setFormatter(
             logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -116,26 +129,31 @@ def write_ai_audit_event(
     applied_fields: list[str],
     merge_group_count: int,
 ) -> None:
+    try:
+        host = urlparse(provider).hostname or "custom"
+    except ValueError:
+        host = "custom"
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "media_kind": media_kind,
         "target_id": target_id,
-        "provider": urlparse(provider).netloc or "custom",
+        "provider": host,
         "model": model,
         "vision_enabled": vision_enabled,
         "applied_fields": applied_fields,
         "merge_group_count": merge_group_count,
     }
     try:
-        directory = log_directory()
-        directory.mkdir(parents=True, exist_ok=True)
+        directory = prepare_log_directory()
         path = directory / "ai-audit.jsonl"
         with _AI_AUDIT_LOCK:
-            if path.is_file() and path.stat().st_size >= AI_AUDIT_MAX_BYTES:
-                previous = directory / "ai-audit.jsonl.1"
-                previous.unlink(missing_ok=True)
-                os.replace(path, previous)
-            with path.open("a", encoding="utf-8") as handle:
+            if path.exists():
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise OSError("Audit log must be a single regular file")
+                if info.st_size >= AI_AUDIT_MAX_BYTES:
+                    os.replace(path, directory / "ai-audit.jsonl.1")
+            with open(path, "a", encoding="utf-8", opener=_private_log_fd) as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError:
         logging.getLogger("pptx_tools").warning("Unable to write AI audit event")

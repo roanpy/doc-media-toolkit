@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Recover missing library manifests from the sibling backup even when opened by file path. Image and video saves now validate before replacement and use unique temporary backups.
+- Filter existing image rows instead of rebuilding the library for every search. Both libraries reset filters on open and stop targeting rows hidden by a search.
+- Accept only absolute executable paths for external tool overrides. Compression and watermarking now share FFmpeg discovery while retaining their existing override priorities.
+- Keep account details out of AI audit provider names, avoid linked log files and shared temporary log fallbacks, and isolate calibration inputs from quality sweep outputs.
+
 ### 0.2.5 desktop build
 
 - Keep safe compression results available for retry when library selection is cancelled or a different batch finishes.

@@ -34,6 +34,7 @@ from pptx_tools.media_rules import (
     safe_media_name,
 )
 from pptx_tools.project_lock import project_write_lock
+from pptx_tools.project_manifest import manifest_paths, publish_manifest
 from pptx_video_compactor import (
     VideoAsset as CompactVideoAsset,
     choose_output_media_path,
@@ -1355,11 +1356,8 @@ class VideoProject:
 
     @classmethod
     def open(cls, root: Path) -> VideoProject:
-        root = root.expanduser().resolve()
-        manifest = root if root.name == MANIFEST_NAME else root / MANIFEST_NAME
-        if manifest.name == MANIFEST_NAME and manifest.is_file():
-            root = manifest.parent
-        backup = root / BACKUP_MANIFEST_NAME
+        manifest, backup = manifest_paths(root, MANIFEST_NAME, BACKUP_MANIFEST_NAME)
+        root = manifest.parent
         primary_error: Exception | None = None
         try:
             data = cls._read_manifest(manifest)
@@ -1499,27 +1497,17 @@ class VideoProject:
         payload = copy.deepcopy(self.data)
         payload["revision"] = self._revision + 1
         payload["updated_at"] = utc_now()
-        fd, temp_name = tempfile.mkstemp(
-            prefix=".video-project-", suffix=".json", dir=self.root
+        publish_manifest(
+            self.manifest_path,
+            payload,
+            self._read_manifest,
+            backup=self.backup_manifest_path
+            if current is not None and not preserve_existing_backup
+            else None,
         )
-        os.close(fd)
-        temp_path = Path(temp_name)
-        backup_temp = self.root / f".{BACKUP_MANIFEST_NAME}.tmp"
-        try:
-            temp_path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            self._read_manifest(temp_path)
-            if current is not None and not preserve_existing_backup:
-                shutil.copyfile(self.manifest_path, backup_temp)
-                os.replace(backup_temp, self.backup_manifest_path)
-            os.replace(temp_path, self.manifest_path)
-            self._revision = payload["revision"]
-            self.data["revision"] = self._revision
-            self.data["updated_at"] = payload["updated_at"]
-        finally:
-            temp_path.unlink(missing_ok=True)
-            backup_temp.unlink(missing_ok=True)
+        self._revision = payload["revision"]
+        self.data["revision"] = self._revision
+        self.data["updated_at"] = payload["updated_at"]
 
     def reload(self) -> None:
         refreshed = type(self).open(self.root)

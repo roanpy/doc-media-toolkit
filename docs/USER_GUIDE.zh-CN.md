@@ -262,7 +262,7 @@ FFmpeg 只能用于本地测试，不能进入正式公开包。
 
 构建脚本会把项目 MIT、第三方索引、Python/Qt/资源许可及各 Python 分发包的许可元数据放入安装包 `licenses/`；任一必需依赖缺少可用许可文本时构建失败。`--bundle-ffmpeg` 还会打入对应分发版的 `LICENSE/COPYING/NOTICE`；许可目录无法自动定位时，可用 `PPTX_TOOLS_FFMPEG_LICENSE_DIR` 指定该分发版根目录或其 `licenses/` 子目录，也可指定项目内的 `release-assets/ffmpeg-runtime/licenses`。`ffmpeg` 和 `ffprobe` 必须来自同一 FFmpeg 发行版，显式目录也必须属于它；混合发行版或打包后重名的不同许可、通知文件会拒绝打包，以免互相覆盖。脚本会忽略无关目录和指向发行版之外的符号链接，避免误用或越界读取许可文件。FFmpeg 是否属于 GPL 取决于真实构建参数，正式二进制发布还必须按 [`LICENSING.md`](LICENSING.md) 完成对应源码和产物级依赖审计。
 
-统一项目优先使用 `PPTX_TOOLS_*` 环境变量；旧项目变量仍兼容：
+统一项目优先使用 `PPTX_TOOLS_*` 环境变量；旧项目变量仍兼容。工具路径请填写可执行文件的绝对路径，不要使用相对路径或包含 `..` 的路径；`PPTX_TOOLS_LIBREOFFICE_ROOT` 填安装根目录。未配置时使用内置或系统工具。
 
 ```text
 PPTX_TOOLS_FFMPEG / PPTX_TOOLS_FFPROBE

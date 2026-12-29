@@ -33,6 +33,7 @@ from PIL import (
     UnidentifiedImageError,
 )
 
+from pptx_output_watermark.ffmpeg_runtime import find_media_binary
 from pptx_output_watermark.process_utils import (
     finish_process,
     run_process,
@@ -187,37 +188,17 @@ def profile_config_paths() -> dict[str, Path]:
     }
 
 
-def binary_filename(name: str) -> str:
-    return f"{name}.exe" if os.name == "nt" else name
-
-
 def resolve_binary(name: str) -> str | None:
-    env_names = (
-        f"PPTX_TOOLS_{name.upper()}",
-        f"PPTX_VIDEO_COMPACTOR_{name.upper()}",
-        f"PPTX_OUTPUT_WATERMARK_{name.upper()}",
+    return find_media_binary(
+        name,
+        [runtime_root(), Path(sys.executable).resolve().parent],
+        (
+            f"PPTX_TOOLS_{name.upper()}",
+            f"PPTX_VIDEO_COMPACTOR_{name.upper()}",
+            f"PPTX_OUTPUT_WATERMARK_{name.upper()}",
+        ),
+        strict=True,
     )
-    for env_name in env_names:
-        override = os.environ.get(env_name, "").strip()
-        if not override:
-            continue
-        candidate = Path(override).expanduser()
-        if not candidate.exists():
-            raise SystemExit(f"{env_name} points to a missing file: {candidate}")
-        return str(candidate.resolve())
-
-    filename = binary_filename(name)
-    for root in (runtime_root(), Path(sys.executable).resolve().parent):
-        for candidate in (
-            root / filename,
-            root / "assets" / "bin" / filename,
-            root / "assets" / "tools" / filename,
-            root / "tools" / filename,
-        ):
-            if candidate.exists():
-                return str(candidate)
-
-    return shutil.which(filename) or shutil.which(name)
 
 
 @dataclass

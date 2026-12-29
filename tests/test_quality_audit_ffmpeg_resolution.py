@@ -22,6 +22,35 @@ class _FakeProcess:
 
 
 class QualityAuditFfmpegResolutionTest(unittest.TestCase):
+    def test_calibration_keeps_source_separate_from_quality_outputs(self):
+        import sys
+        from zipfile import ZipFile
+        from scripts import calibrate_image_quality as calibration
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "q85.jpg"
+            Image.new("RGB", (128, 128), "blue").save(source)
+            deck = root / "sample.pptx"
+            with ZipFile(deck, "w") as archive:
+                archive.write(source, "ppt/media/q85.jpg")
+            output = root / "report.md"
+
+            def compare(original, encoded, **kwargs):
+                self.assertNotEqual(original, encoded)
+                self.assertEqual(original.read_bytes(), source.read_bytes())
+                return 0.99
+
+            with (
+                patch.object(sys, "argv", ["calibration", str(output), str(deck)]),
+                patch.object(
+                    calibration, "measure_media_ssim", side_effect=compare
+                ) as measure,
+            ):
+                calibration.main()
+            self.assertEqual(measure.call_count, len(calibration.QUALITIES))
+            self.assertIn("q85.jpg", output.read_text(encoding="utf-8"))
+
     def test_evaluate_single_uses_resolved_ffmpeg_binary(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

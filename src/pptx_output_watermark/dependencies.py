@@ -88,7 +88,7 @@ def dependency_statuses(options: ExportOptions) -> list[DependencyStatus]:
         )
     else:
         soffice_path = resolve_soffice_path()
-        soffice_exists = bool(soffice_path and os.path.exists(soffice_path))
+        soffice_exists = bool(soffice_path and os.path.isfile(soffice_path))
         disabled, disabled_reason = conversion_disabled()
 
         if sys.platform == "darwin":
