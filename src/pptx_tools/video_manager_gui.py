@@ -75,7 +75,11 @@ from pptx_tools.appearance import (
     ui_color,
 )
 from pptx_tools.manager_i18n import tr
-from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.media_manager_ui import (
+    MEDIA_MANAGER_STYLESHEET,
+    OperationWorker,
+    connect_library_filter,
+)
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
@@ -1666,13 +1670,23 @@ class LibraryOpenThread(QThread):
         self.root = root
         self.report_errors = report_errors
         self.project: VideoProject | None = None
+        self.statuses: dict[str, str] = {}
+        self.manifest_sig: tuple[int, int, int] | None = None
         self.error = ""
 
     def run(self) -> None:
         try:
             root = MainWindow._resolve_project_root(self.root)
-            if not self.isInterruptionRequested():
-                self.project = VideoProject.open(root)
+            if self.isInterruptionRequested():
+                return
+            self.manifest_sig = _manifest_signature(root)
+            project = VideoProject.open(root)
+            for family in project.families():
+                for variant in family["variants"]:
+                    if self.isInterruptionRequested():
+                        return
+                    self.statuses[variant["id"]] = project.status(variant)
+            self.project = project
         except Exception as exc:
             self.error = str(exc)
 
@@ -1709,14 +1723,11 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_style()
         install_control_help(self)
-        self._filter_timer = QTimer(self)
-        self._filter_timer.setSingleShot(True)
-        self._filter_timer.setInterval(100)
-        self._filter_timer.timeout.connect(self._apply_library_filter)
+
         self._restore_column_widths()
         last_project = self.settings.value("video_manager/last_project", "", str)
         if last_project and (Path(last_project) / "video-project.json").is_file():
-            self.open_project(Path(last_project), report_errors=False)
+            self.open_project_async(Path(last_project), report_errors=False)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -2277,7 +2288,11 @@ class MainWindow(QMainWindow):
         )
         self.library_filter_input.setMinimumWidth(220)
         self.library_filter_input.setMaximumWidth(320)
-        self.library_filter_input.textChanged.connect(self._on_filter_text_changed)
+        connect_library_filter(
+            self.library_filter_input,
+            lambda: self.video_tree.topLevelItemCount(),
+            self._apply_library_filter,
+        )
         filter_row.addWidget(self.library_filter_input)
         self.attention_filter_combo = CleanComboBox()
         self.attention_filter_combo.addItem(tr("全部视频"), "all")
@@ -2805,16 +2820,6 @@ class MainWindow(QMainWindow):
         )
         self.refresh_views()
 
-    def _on_filter_text_changed(self, _text: str = "") -> None:
-        if (
-            self.library_filter_input.hasFocus()
-            and self.video_tree.topLevelItemCount() >= 200
-        ):
-            self._filter_timer.start()
-        else:
-            self._filter_timer.stop()
-            self._apply_library_filter()
-
     def _show_tree_context_menu(self, position) -> None:  # noqa: ANN001
         menu = QMenu(self.video_tree)
         menu.addAction(tr("展开全部"), self.video_tree.expandAll)
@@ -3123,20 +3128,7 @@ class MainWindow(QMainWindow):
         directory = QFileDialog.getExistingDirectory(self, tr("打开视频库"))
         if not directory:
             return
-        root = Path(directory)
-        resolved = self._resolve_project_root(root)
-        manifest = resolved / "video-project.json"
-        try:
-            manifest_size = manifest.stat().st_size if manifest.is_file() else 0
-        except OSError:
-            manifest_size = 0
-        if (
-            os.environ.get("QT_QPA_PLATFORM") == "offscreen"
-            or manifest_size < 256 * 1024
-        ):
-            self.open_project(root)
-        else:
-            self.open_project_async(root)
+        self.open_project_async(Path(directory))
 
     @staticmethod
     def _resolve_project_root(root: Path) -> Path:
@@ -3183,7 +3175,10 @@ class MainWindow(QMainWindow):
                 self.show_error(thread.error)
             return
         self.project = thread.project
-        self._project_opened(report_recovery=thread.report_errors)
+        self._manifest_sig = thread.manifest_sig
+        self._project_opened(
+            report_recovery=thread.report_errors, statuses=thread.statuses
+        )
 
     def cancel_library_open(self) -> None:
         self._pending_open = None
@@ -3198,15 +3193,17 @@ class MainWindow(QMainWindow):
         try:
             root = self._resolve_project_root(root)
             self.project = VideoProject.open(root)
-            self._manifest_sig = _manifest_signature(self.project.root)
             self._project_opened(report_recovery=report_errors)
         except Exception as exc:
             if report_errors:
                 self.show_error(str(exc))
 
-    def _project_opened(self, *, report_recovery: bool = True) -> None:
+    def _project_opened(
+        self, *, report_recovery: bool = True, statuses: dict[str, str] | None = None
+    ) -> None:
         assert self.project is not None
-        self._manifest_sig = _manifest_signature(self.project.root)
+        if statuses is None:
+            self._manifest_sig = _manifest_signature(self.project.root)
         self.settings.setValue("video_manager/last_project", str(self.project.root))
         self.settings.sync()
         self._close_detail_drawer()
@@ -3237,7 +3234,7 @@ class MainWindow(QMainWindow):
             self.append_log(f"{tr('警告：')}{message} {self.project.recovery_detail}")
             if report_recovery:
                 QMessageBox.warning(self, tr("视频库已从备份恢复"), message)
-        self.refresh_views()
+        self.refresh_views(statuses=statuses)
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             self._offer_refresh_modified_variants()
 
@@ -3247,7 +3244,7 @@ class MainWindow(QMainWindow):
         if self.project is None:
             last_project = self.settings.value("video_manager/last_project", "", str)
             if last_project and (Path(last_project) / "video-project.json").is_file():
-                self.open_project(Path(last_project), report_errors=False)
+                self.open_project_async(Path(last_project), report_errors=False)
             return
         if self.is_running:
             return
@@ -3558,7 +3555,7 @@ class MainWindow(QMainWindow):
             return family, variant
         return family, None
 
-    def refresh_views(self) -> None:
+    def refresh_views(self, *, statuses: dict[str, str] | None = None) -> None:
         self._displayed_drift_count = 0
         # Preserve selection, collapsed families, and scroll offset across refresh.
         prev_family_id, prev_variant_id = None, None
@@ -3617,7 +3614,11 @@ class MainWindow(QMainWindow):
                 if len(family["variants"]) > 1:
                     tags.add("multi")
                 for variant in family["variants"]:
-                    status = self.project.status(variant)
+                    status = (
+                        statuses[variant["id"]]
+                        if statuses is not None
+                        else self.project.status(variant)
+                    )
                     variant_statuses[variant["id"]] = status
                     if status == "metadata_drift":
                         self._displayed_drift_count += 1

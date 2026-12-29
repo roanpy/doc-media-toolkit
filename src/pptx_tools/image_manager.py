@@ -150,14 +150,19 @@ def _referenced_office_images(archive: ZipFile, media_prefix: str) -> list[str]:
     return sorted(referenced)
 
 
+_MAX_HASH_DISTANCE = 10
+
+
 def _similarity(
     ratio_a: float, ratio_b: float, hash_a: int, hash_b: int
 ) -> tuple[int, float] | None:
+    distance = (hash_a ^ hash_b).bit_count()
+    if distance > _MAX_HASH_DISTANCE:
+        return None
     difference = abs(ratio_a - ratio_b) / max(ratio_a, ratio_b, 0.001)
     if difference > 0.08:
         return None
-    distance = (hash_a ^ hash_b).bit_count()
-    return (distance, difference) if distance <= 10 else None
+    return distance, difference
 
 
 class ImageProject:
@@ -166,6 +171,7 @@ class ImageProject:
         self.data = data
         self._revision = int(data.get("revision", 0))
         self.recovered_from_backup = False
+        self._similar_cache: tuple[tuple, set[str]] | None = None
         self.recovery_detail = ""
         self._recover_pending_cleanup_moves()
 
@@ -698,6 +704,51 @@ class ImageProject:
             "no_origin": not bool(asset.get("origins")),
         }
 
+    def _similar_asset_ids(self, assets: list[dict[str, Any]]) -> set[str]:
+        # Threshold changes do not affect similarity. Keep only the last result,
+        # keyed by the actual inputs so reloads and unsaved edits are safe.
+        ignored = frozenset(self.data.get("ignored_similar_pairs") or ())
+        rows = tuple(
+            (
+                a["id"],
+                a["width"] / max(a["height"], 1),
+                int(a["dhash"], 16),
+                a["sha256"],
+            )
+            for a in assets
+        )
+        key = (rows, ignored)
+        if self._similar_cache is not None and self._similar_cache[0] == key:
+            return self._similar_cache[1]
+
+        # Exact prefilter: with <=10 differing bits, at least one of six
+        # disjoint blocks differs by at most one bit. Verify the full hash
+        # and aspect ratio as before; the index is never written to disk.
+        blocks = _MAX_HASH_DISTANCE // 2 + 1
+        width = 64 // blocks
+        mask = (1 << width) - 1
+        flips = (0, *(1 << bit for bit in range(width)))
+        buckets: dict[tuple[int, int], list[int]] = {}
+        similar: set[str] = set()
+        for i, (aid, ratio, digest, _) in enumerate(rows):
+            candidates: set[int] = set()
+            for block in range(blocks):
+                part = (digest >> (block * width)) & mask
+                for flip in flips:
+                    candidates.update(buckets.get((block, part ^ flip), ()))
+                buckets.setdefault((block, part), []).append(i)
+            for j in candidates:
+                other, other_ratio, other_digest, _ = rows[j]
+                if aid in similar and other in similar:
+                    continue
+                if _similarity(ratio, other_ratio, digest, other_digest) is None:
+                    continue
+                if ignored and self._similar_pair_key(assets[i], assets[j]) in ignored:
+                    continue
+                similar.update((aid, other))
+        self._similar_cache = key, similar
+        return similar
+
     def health_snapshot(
         self, *, min_width: int = 0, min_height: int = 0
     ) -> tuple[dict[str, int], dict[str, dict[str, bool]]]:
@@ -710,29 +761,7 @@ class ImageProject:
             "undersized": 0,
             "no_origin": 0,
         }
-        ignored = set(self.data.get("ignored_similar_pairs") or [])
-        similar_ids: set[str] = set()
-        # Precompute aspect ratio and integer dhash once per asset.
-        parsed = [
-            (
-                asset["id"],
-                asset["width"] / max(asset["height"], 1),
-                int(asset["dhash"], 16),
-                asset,
-            )
-            for asset in assets
-        ]
-        for i in range(len(parsed)):
-            id_a, ratio_a, hash_a, asset_a = parsed[i]
-            for j in range(i + 1, len(parsed)):
-                id_b, ratio_b, hash_b, asset_b = parsed[j]
-                if id_a in similar_ids and id_b in similar_ids:
-                    continue
-                if ignored and self._similar_pair_key(asset_a, asset_b) in ignored:
-                    continue
-                if _similarity(ratio_a, ratio_b, hash_a, hash_b) is not None:
-                    similar_ids.add(id_a)
-                    similar_ids.add(id_b)
+        similar_ids = self._similar_asset_ids(assets)
         by_id: dict[str, dict[str, bool]] = {}
         for asset in assets:
             aid = asset["id"]

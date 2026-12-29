@@ -22,6 +22,23 @@ def copy_fixture(root: Path, name: str = "sample.xlsx") -> Path:
 
 
 class XlsxImageCompactorTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires media tools")
+    def test_cancel_after_packaging_removes_only_new_output(self) -> None:
+        from pptx_video_compactor import CancelledError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = copy_fixture(root)
+            target = 0.25
+            original = source.read_bytes()
+            output = root / "result.xlsx"
+            with self.assertRaises(CancelledError):
+                compact_xlsx(
+                    source, target, output=output, cancel_callback=output.exists
+                )
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(list(root.iterdir()), [source])
+
     def test_compresses_images_and_preserves_workbook_parts(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

@@ -116,19 +116,19 @@ No screen may introduce a private type scale.
 
 | Role | Size | Weight | Line height |
 | --- | --- | --- | --- |
-| Shared shell title | 18 px | 600 | 26 px |
+| Shared shell title | 16 px | 600 | 26 px |
 | Page/dialog title | 16 px | 600 | 22 px |
-| Section title | 13 px | 600 | 18 px |
+| Section title | 12 px | 600 | 18 px |
 | Brand eyebrow | 11 px | 700 | 16 px |
 | Main controls | 12 px | 500-600 | 18 px |
-| Main and dialog buttons | 13 px | 500-600 | 18 px |
+| Main and dialog buttons | 12 px | 500-600 | 18 px |
 | Table header | 12 px | 600 | 18 px |
 | Video family/body row | 12 px | 500-600 | 18 px |
 | Helper text | 11 px | 400 | 16 px |
 | Footer/status text | 11 px | 400-600 | 16 px |
 
 Repeated labels and controls use 12 px on every page and dialog; button labels
-use 13 px. Only helper text, subtitles, logs, badges, and the
+use 12 px. Only helper text, file metadata, subtitles, logs, badges, and the
 bottom status bar use 11 px. Page-specific styles must not introduce another
 private type scale.
 

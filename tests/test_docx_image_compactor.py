@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
@@ -80,6 +81,24 @@ def make_docx(
 
 
 class DocxImageCompactorTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires media tools")
+    def test_cancel_after_packaging_removes_only_new_output(self) -> None:
+        from pptx_video_compactor import CancelledError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "original.docx"
+            make_docx(source)
+            target = 0.3
+            original = source.read_bytes()
+            output = root / "result.docx"
+            with self.assertRaises(CancelledError):
+                compact_docx(
+                    source, target, output=output, cancel_callback=output.exists
+                )
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(list(root.iterdir()), [source])
+
     def test_structure_validation_rejects_unrelated_relationship_changes(self) -> None:
         from docx_image_compactor import _validate_structure
 

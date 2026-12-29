@@ -345,6 +345,11 @@ class CancelledError(Exception):
     pass
 
 
+def check_cancelled(cancel_callback: CancelCallback | None) -> None:
+    if cancel_callback is not None and cancel_callback():
+        raise CancelledError("Cancelled")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -2109,6 +2114,7 @@ def audit_encoded_assets(
     preserve_image_metadata: bool = True,
     logger: Logger | None = None,
     restore_failed: bool = True,
+    cancel_callback: CancelCallback | None = None,
 ) -> None:
     for asset in video_assets.values():
         if asset.status not in {"encoded", "encoded_gpu", "reused"}:
@@ -2162,6 +2168,7 @@ def audit_encoded_assets(
             logger(f"Quality floor restored original video: {asset.media_path}")
 
     for asset in image_assets.values():
+        check_cancelled(cancel_callback)
         if asset.status not in {"encoded", "reused"}:
             asset.quality_status = "unchanged"
             continue
@@ -2181,6 +2188,7 @@ def audit_encoded_assets(
         while not image_quality_passes(
             asset, preserve_image_metadata=preserve_image_metadata
         ):
+            check_cancelled(cancel_callback)
             if not restore_failed:
                 break
             suffix = Path(asset.media_path).suffix.lower()
@@ -2330,6 +2338,35 @@ def encode_image_asset(
         asset.status = "encoded"
     asset.output_path = str(target)
     asset.target_bytes = target.stat().st_size if target.exists() else asset.zip_size
+
+
+def encode_document_images(
+    assets: dict[Any, ImageAsset],
+    encoded_dir: Path,
+    *,
+    image_threshold: float,
+    forced: bool,
+    logger: Logger,
+    cancel_callback: CancelCallback | None,
+    preserve_image_metadata: bool = True,
+) -> None:
+    """Encode and verify a document batch before publishing its package."""
+    for index, asset in enumerate(assets.values()):
+        check_cancelled(cancel_callback)
+        asset_dir = encoded_dir / str(index)
+        asset_dir.mkdir(exist_ok=True)
+        encode_image_asset(asset, asset_dir)
+    audit_encoded_assets(
+        {},
+        assets,
+        video_threshold=0.95,
+        image_threshold=image_threshold,
+        forced=forced,
+        preserve_image_metadata=preserve_image_metadata,
+        logger=logger,
+        cancel_callback=cancel_callback,
+    )
+    check_cancelled(cancel_callback)
 
 
 def preserve_original_video_plan(asset: VideoAsset) -> None:
@@ -3696,12 +3733,8 @@ def compact_pptx(
     published_video_dir: Path | None = None
     published_report_path: Path | None = None
 
-    def check_cancelled() -> None:
-        if cancel_callback is not None and cancel_callback():
-            raise CancelledError("Cancelled")
-
     try:
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if progress_callback is not None:
             progress_callback(0, 1, "正在解析演示文稿")
         process_videos = compress_videos or incremental_mode
@@ -3738,7 +3771,7 @@ def compact_pptx(
             }
 
         total_steps = len(assets) + len(image_assets) + 5
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if assets and progress_callback is not None:
             progress_callback(1, total_steps, "正在提取内嵌视频")
         if assets:
@@ -3803,7 +3836,7 @@ def compact_pptx(
             )
             return video_budget
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if progress_callback is not None:
             progress_callback(3, total_steps, "正在计算压缩计划")
         if target_mode:
@@ -3882,7 +3915,7 @@ def compact_pptx(
             current_weight = base_weight
             sorted_assets = sorted(assets.values(), key=lambda item: item.media_path)
             for index, asset in enumerate(sorted_assets, start=1):
-                check_cancelled()
+                check_cancelled(cancel_callback)
                 label = f"正在处理视频 {index}/{len(sorted_assets)}: {Path(asset.media_path).name}"
                 if progress_callback is not None:
                     progress_callback(current_weight, total_weight, label)
@@ -3910,7 +3943,7 @@ def compact_pptx(
                 image_assets.values(), key=lambda item: item.media_path
             )
             for index, asset in enumerate(sorted_image_assets, start=1):
-                check_cancelled()
+                check_cancelled(cancel_callback)
                 label = f"正在处理图片 {index}/{len(sorted_image_assets)}: {Path(asset.media_path).name}"
                 if progress_callback is not None:
                     progress_callback(current_weight, total_weight, label)
@@ -3929,7 +3962,7 @@ def compact_pptx(
                 restore_failed=False,
             )
 
-            check_cancelled()
+            check_cancelled(cancel_callback)
             if progress_callback is not None:
                 progress_callback(
                     total_weight - base_weight, total_weight, "正在重新打包 PPTX"
@@ -4268,10 +4301,6 @@ def compact_standalone_video(
     output_dir = work_dir / "compressed_videos"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    def check_cancelled() -> None:
-        if cancel_callback is not None and cancel_callback():
-            raise CancelledError("Cancelled")
-
     try:
         if progress_callback is not None:
             progress_callback(0, 1, "正在分析视频")
@@ -4384,7 +4413,7 @@ def compact_standalone_video(
             f"(audio {asset.audio_kbps}k{fps_hint})"
         )
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if progress_callback is not None:
             progress_callback(0, 1, "正在处理视频 1/1")
 
@@ -4800,8 +4829,7 @@ def _compact_document_backend(
     to avoid a circular import at module load time. Validation failures raise
     ValueError (never SystemExit) so GUI worker threads can surface them.
     """
-    if cancel_callback is not None and cancel_callback():
-        raise CancelledError("Cancelled")
+    check_cancelled(cancel_callback)
     if args.target_size_mb is None:
         raise ValueError(
             "DOCX/XLSX/PDF compression requires an explicit target size (MB)"
@@ -4827,6 +4855,7 @@ def _compact_document_backend(
         "forced": forced,
         "safe_output": safe_output,
         "confirm_forced": forced,
+        "cancel_callback": cancel_callback,
         "logger": logger,
     }
     if func_name != "compact_pdf":
@@ -4951,12 +4980,8 @@ def compact_failed_assets_into_output(
     video_output_dir.mkdir(parents=True, exist_ok=True)
     image_output_dir.mkdir(parents=True, exist_ok=True)
 
-    def check_cancelled() -> None:
-        if cancel_callback is not None and cancel_callback():
-            raise CancelledError("Cancelled")
-
     try:
-        check_cancelled()
+        check_cancelled(cancel_callback)
         assets, image_assets, meta = parse_pptx_assets(
             input_pptx,
             render_width=args.slide_render_width,
@@ -5008,7 +5033,7 @@ def compact_failed_assets_into_output(
             f"并覆盖上一版压缩 PPTX。"
         )
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if assets and progress_callback is not None:
             progress_callback(1, total_steps, "正在提取内嵌视频")
         if assets:
@@ -5017,7 +5042,7 @@ def compact_failed_assets_into_output(
                 input_pptx, assets, work_dir, progress_callback=progress_callback
             )
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if image_assets and progress_callback is not None:
             progress_callback(2, total_steps, "正在提取内嵌图片")
         if image_assets:
@@ -5025,7 +5050,7 @@ def compact_failed_assets_into_output(
                 input_pptx, image_assets, work_dir, progress_callback=progress_callback
             )
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if progress_callback is not None:
             progress_callback(3, total_steps, "正在计算压缩计划")
         if assets:
@@ -5063,7 +5088,7 @@ def compact_failed_assets_into_output(
 
         sorted_assets = sorted(assets.values(), key=lambda item: item.media_path)
         for index, asset in enumerate(sorted_assets, start=1):
-            check_cancelled()
+            check_cancelled(cancel_callback)
             label = f"正在处理视频 {index}/{len(sorted_assets)}: {Path(asset.media_path).name}"
             if progress_callback is not None:
                 progress_callback(current_weight, total_weight, label)
@@ -5090,7 +5115,7 @@ def compact_failed_assets_into_output(
             image_assets.values(), key=lambda item: item.media_path
         )
         for index, asset in enumerate(sorted_image_assets, start=1):
-            check_cancelled()
+            check_cancelled(cancel_callback)
             label = f"正在处理图片 {index}/{len(sorted_image_assets)}: {Path(asset.media_path).name}"
             if progress_callback is not None:
                 progress_callback(current_weight, total_weight, label)
@@ -5124,7 +5149,7 @@ def compact_failed_assets_into_output(
                 except KeyError:
                     pass
 
-        check_cancelled()
+        check_cancelled(cancel_callback)
         if progress_callback is not None:
             progress_callback(
                 total_weight - base_weight, total_weight, "正在重新打包 PPTX"

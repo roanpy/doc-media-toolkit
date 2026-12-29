@@ -135,6 +135,13 @@ def _report_directory() -> tempfile.TemporaryDirectory:
     return session
 
 
+def _file_size_or_zero(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def format_file_size(size_bytes: int) -> str:
     return format_user_file_size(size_bytes)
 
@@ -566,8 +573,8 @@ class CompressionWorker(QObject):
     status = Signal(str)
     progress = Signal(int, str)
     log = Signal(str)
-    file_started = Signal(object)
-    file_completed = Signal(object, bool, object, int, str, str)
+    file_started = Signal(object, object)
+    file_completed = Signal(object, bool, object, object, str, str)
     file_failed = Signal(object, str)
     report_ready = Signal(object, object, object)
 
@@ -621,9 +628,7 @@ class CompressionWorker(QObject):
         self.cancel_requested = False
         self.asset_pre_encoded_map: dict[Path, dict[str, str]] | None = None
         self.incremental_patch_map: dict[Path, dict[str, object]] | None = None
-        self.total_bytes = sum(
-            path.stat().st_size for path in self.input_paths if path.exists()
-        )
+        self.total_bytes = sum(_file_size_or_zero(path) for path in self.input_paths)
         self.processed_bytes = 0
         self.file_progress = 0.0
         self.last_progress_percent = 0
@@ -644,15 +649,16 @@ class CompressionWorker(QObject):
             if self.is_cancelled():
                 cancelled = True
                 break
-            self.file_started.emit(input_pptx)
+            file_size = 0
             self.file_progress = 0.0
             self.status.emit(
                 self.text["processing_file"].format(
                     index=file_index, total=total_files, name=input_pptx.name
                 )
             )
-            file_size = input_pptx.stat().st_size if input_pptx.exists() else 0
             try:
+                file_size = input_pptx.stat().st_size
+                self.file_started.emit(input_pptx, file_size)
                 task_dir = Path(tempfile.mkdtemp(prefix="task-", dir=self.report_root))
                 audit_source = input_pptx
                 if self.overwrite_original:
@@ -1038,6 +1044,7 @@ class MainWindow(QMainWindow):
         self.input_paths: list[Path] = []
         self.file_statuses: dict[Path, str] = {}
         self.output_paths: dict[Path, Path] = {}
+        self.original_sizes: dict[Path, int] = {}
         self.failed_audits = {}
         self.audit_thread: QThread | None = None
         self.audit_worker: QualityAuditWorker | None = None
@@ -1764,14 +1771,14 @@ class MainWindow(QMainWindow):
         self.results_tree = QTreeWidget()
         self.results_tree.setObjectName("resultsTree")
         self.results_tree.setHeaderLabels(
-            ["文件", "类型", "原大小", "输出大小", "节省", "状态", "输出位置"]
+            ["文件", "类型", "原大小", "输出大小", "大小变化", "状态", "输出位置"]
             if self.language == "zh"
             else [
                 "File",
                 "Type",
                 "Original",
                 "Output",
-                "Saved",
+                "Change",
                 "Status",
                 "Output location",
             ]
@@ -1785,12 +1792,7 @@ class MainWindow(QMainWindow):
                 role=Qt.ItemDataRole.UserRole + 10,
             )
         )
-        self.results_tree.setColumnWidth(0, 210)
-        self.results_tree.setColumnWidth(1, 64)
-        self.results_tree.setColumnWidth(2, 84)
-        self.results_tree.setColumnWidth(3, 84)
-        self.results_tree.setColumnWidth(4, 96)
-        self.results_tree.setColumnWidth(5, 90)
+
         self.results_tree.header().setSectionResizeMode(
             6, QHeaderView.ResizeMode.Stretch
         )
@@ -2246,12 +2248,10 @@ class MainWindow(QMainWindow):
             }
             QLabel#fileName {
                 color: #cbd5e1;
-                font-size: 13px;
                 font-weight: 600;
             }
             QLabel#fileMeta {
                 color: #94a3b8;
-                font-size: 12px;
             }
             QLabel#fileEstimate {
                 color: #94a3b8;
@@ -2288,11 +2288,9 @@ class MainWindow(QMainWindow):
                 font-size: 12px;
             }
             QLabel#fieldLabel, QCheckBox { font-size: 12px; }
-            QLabel#title { font-size: 16px; }
-            QLabel#sectionTitle { font-size: 13px; }
+
             QLabel#logDrawerTitle { color: #f8fafc; font-size: 12px; font-weight: 600; }
             QLabel#eyebrow, QLabel#subtitle, QLabel#currentFile,
-            QLabel#fileMeta, QLabel#fileEstimate,
             QLabel#fileStatus, QLabel#fileState,
             QPushButton#disclosureButton {
                 font-size: 12px;
@@ -2489,14 +2487,15 @@ class MainWindow(QMainWindow):
         self.results_tree.clear()
         for source in self.input_paths:
             output = self.output_paths.get(source)
-            source_size = source.stat().st_size if source.is_file() else 0
-            output_size = output.stat().st_size if output and output.is_file() else 0
-            saved = max(0, source_size - output_size) if output_size else 0
-            saving = (
-                f"{format_file_size(saved)} ({saved / source_size:.0%})"
-                if source_size and output_size
-                else "—"
-            )
+            source_size = self.original_sizes.get(source)
+            if source_size is None:
+                source_size = _file_size_or_zero(source)
+            output_size = _file_size_or_zero(output) if output else 0
+            saving = "—"
+            if source_size and output_size:
+                delta = source_size - output_size
+                prefix = "+" if delta < 0 else "−" if delta > 0 else ""
+                saving = f"{prefix}{format_file_size(abs(delta))} ({prefix}{abs(delta) / source_size:.0%})"
             state = self.file_statuses.get(source, "pending")
             row = QTreeWidgetItem(
                 [
@@ -2521,6 +2520,7 @@ class MainWindow(QMainWindow):
             if status_role:
                 row.setData(5, Qt.ItemDataRole.UserRole + 10, status_role)
             row.setToolTip(0, str(source))
+            row.setToolTip(4, saving)
             if output:
                 row.setToolTip(6, str(output))
             self.results_tree.addTopLevelItem(row)
@@ -2589,9 +2589,9 @@ class MainWindow(QMainWindow):
         image_ratio = float(IMAGE_QUALITY_RULES[image_profile]["estimate_ratio"])
         suffix = path.suffix.lower()
         if suffix in VIDEO_EXTENSIONS:
-            return max(0.01, source_size_mb * video_ratio)
+            return source_size_mb * video_ratio
         if suffix in IMAGE_EXTENSIONS:
-            return max(0.01, source_size_mb * image_ratio)
+            return source_size_mb * image_ratio
         source_bytes = int(source_size_mb * 1024 * 1024)
         try:
             with ZipFile(path) as zf:
@@ -2613,12 +2613,12 @@ class MainWindow(QMainWindow):
                         image_bytes += int(info.compress_size or info.file_size)
         except Exception:
             ratio = min(video_ratio, image_ratio)
-            return max(0.01, source_size_mb * ratio)
+            return source_size_mb * ratio
         other_bytes = max(0, source_bytes - video_bytes - image_bytes)
         estimated_bytes = int(
             other_bytes + video_bytes * video_ratio + image_bytes * image_ratio
         )
-        return max(0.01, min(source_bytes, estimated_bytes) / 1024 / 1024)
+        return min(source_bytes, estimated_bytes) / 1024 / 1024
 
     def current_target_size(self) -> float | None:
         value = self.target_input.text().strip()
@@ -2658,6 +2658,7 @@ class MainWindow(QMainWindow):
             self.file_statuses = {path: "pending" for path in self.input_paths}
             self.cleanup_session_reports()
             self.output_paths.clear()
+            self.original_sizes.clear()
             self.failed_audits.clear()
             self.optimize_button.setEnabled(False)
             self.audit_button.setEnabled(False)
@@ -2729,6 +2730,7 @@ class MainWindow(QMainWindow):
         ]
         for path in selected_paths:
             self.file_statuses.pop(path, None)
+            self.original_sizes.pop(path, None)
             self.failed_audits.pop(path, None)
             output_path = self.output_paths.pop(path, None)
             if output_path is not None:
@@ -2966,8 +2968,13 @@ class MainWindow(QMainWindow):
         compact = width < 1180
         left_width = 260 if compact else 320
         self.left_pane.setFixedWidth(left_width)
+        change_width = (
+            self.results_tree.fontMetrics().horizontalAdvance("−999.99 MB (−100%)") + 18
+        )
         column_widths = (
-            (130, 66, 84, 84, 84, 68) if compact else (210, 64, 84, 84, 96, 90)
+            (130, 56, 84, 84, change_width, 68)
+            if compact
+            else (210, 64, 84, 84, change_width, 90)
         )
         for column, column_width in enumerate(column_widths):
             self.results_tree.setColumnWidth(column, column_width)
@@ -3882,8 +3889,10 @@ class MainWindow(QMainWindow):
             self.append_log(f"[{percent:>3}%] {label}")
         self.refresh_log_shelf()
 
-    def on_file_started(self, path: object) -> None:
+    def on_file_started(self, path: object, size_bytes: int) -> None:
         source_path = Path(path)
+        self.original_sizes[source_path] = size_bytes
+        self.output_paths.pop(source_path, None)
         self.active_path = source_path
         self.file_statuses[source_path] = "running"
         self.current_file_label.setText(

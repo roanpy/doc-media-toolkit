@@ -37,7 +37,11 @@ from PySide6.QtWidgets import (
 from pptx_tools.appearance import apply_sheet
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.manager_i18n import tr
-from pptx_tools.media_manager_ui import MEDIA_MANAGER_STYLESHEET, OperationWorker
+from pptx_tools.media_manager_ui import (
+    MEDIA_MANAGER_STYLESHEET,
+    OperationWorker,
+    connect_library_filter,
+)
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
@@ -597,8 +601,10 @@ class MainWindow(QMainWindow):
         self.library_filter_input.setClearButtonEnabled(True)
         self.library_filter_input.setMinimumWidth(220)
         self.library_filter_input.setMaximumWidth(320)
-        self.library_filter_input.textChanged.connect(
-            lambda _text="": self.refresh_views(recompute_health=False)
+        connect_library_filter(
+            self.library_filter_input,
+            lambda: len(self.project.assets()) if self.project else 0,
+            lambda: self.refresh_views(recompute_health=False),
         )
         filter_row.addWidget(QLabel(tr("查找")))
         filter_row.addWidget(self.library_filter_input)

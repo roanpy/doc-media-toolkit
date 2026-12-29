@@ -115,6 +115,27 @@ def make_bilevel_scan(path: Path) -> None:
 
 
 class PdfImageCompactorTest(unittest.TestCase):
+    @unittest.skipUnless(
+        all(shutil.which(tool) for tool in ("ffmpeg", "pdfimages")),
+        "requires media tools",
+    )
+    def test_cancel_after_packaging_removes_only_new_output(self) -> None:
+        from pptx_video_compactor import CancelledError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "scan.pdf"
+            make_scanned_pdf(source)
+            target = source.stat().st_size * 0.75 / 1_000_000
+            original = source.read_bytes()
+            output = root / "result.pdf"
+            with self.assertRaises(CancelledError):
+                compact_pdf(
+                    source, target, output=output, cancel_callback=output.exists
+                )
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(list(root.iterdir()), [source])
+
     def test_structure_validation_rejects_unrelated_metadata_changes(self) -> None:
         import pikepdf
 

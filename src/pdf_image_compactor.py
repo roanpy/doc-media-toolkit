@@ -19,15 +19,16 @@ from pptx_output_watermark.pdf_io import validate_pdf_page_size
 from pptx_output_watermark.pdf_rendering import _bounded_render_scale
 
 from pptx_video_compactor import (
+    CancelCallback,
     ImageAsset,
     ImageOccurrence,
     allocate_media_budgets,
     assign_image_plan,
-    audit_encoded_assets,
+    check_cancelled,
     classify_image_content,
     compression_report_path,
     dynamic_package_reserve_bytes,
-    encode_image_asset,
+    encode_document_images,
     experimental_output_stem,
     image_detail_metrics,
     image_report_entry,
@@ -149,7 +150,7 @@ def _pdfimages_layout(
 
 
 def _load_assets(
-    source: Path, work_dir: Path
+    source: Path, work_dir: Path, cancel_callback: CancelCallback | None = None
 ) -> tuple[
     dict[ImageKey, ImageAsset],
     int,
@@ -168,6 +169,7 @@ def _load_assets(
             )
     page_analysis: list[dict[str, Any]] = []
     for page_index, page in enumerate(reader.pages):
+        check_cancelled(cancel_callback)
         try:
             text_present = bool((page.extract_text() or "").strip())
         except Exception:
@@ -194,6 +196,7 @@ def _load_assets(
     originals.mkdir()
 
     for page_index, page in enumerate(reader.pages):
+        check_cancelled(cancel_callback)
         try:
             page_images = list(page.images)
         except (KeyError, TypeError, ValueError) as exc:
@@ -504,12 +507,17 @@ def _render_pages(pdf_path: Path, output_dir: Path, *, renderer: str) -> list[Pa
 
 
 def validate_render_layout(
-    source: Path, output: Path, *, page_ssim_threshold: float = 0.985
+    source: Path,
+    output: Path,
+    *,
+    page_ssim_threshold: float = 0.985,
+    cancel_callback: CancelCallback | None = None,
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="pdf_render_validation_") as temp_dir:
         root = Path(temp_dir)
         scores: list[float] = []
         for renderer in ("poppler", "pdfium"):
+            check_cancelled(cancel_callback)
             originals = _render_pages(
                 source, root / renderer / "source", renderer=renderer
             )
@@ -519,6 +527,7 @@ def validate_render_layout(
             if not originals or len(originals) != len(candidates):
                 raise RuntimeError(f"{renderer} rendered PDF page count changed")
             for original, candidate in zip(originals, candidates, strict=True):
+                check_cancelled(cancel_callback)
                 with Image.open(original) as first, Image.open(candidate) as second:
                     if first.size != second.size:
                         raise RuntimeError(
@@ -672,6 +681,7 @@ def compact_pdf(
     safe_output: Path | None = None,
     confirm_forced: bool = False,
     report_dir: Path | None = None,
+    cancel_callback: CancelCallback | None = None,
     logger: Logger = print,
 ) -> dict[str, Any]:
     source = source.expanduser().resolve()
@@ -702,6 +712,7 @@ def compact_pdf(
             "skipped": True,
         }
 
+    check_cancelled(cancel_callback)
     target_bytes = mb_to_bytes(target_size_mb)
     if target_bytes >= source.stat().st_size:
         report_path = write_target_skip_report(
@@ -743,7 +754,7 @@ def compact_pdf(
     completed = False
     try:
         assets, image_bytes, skipped_images, page_analysis = _load_assets(
-            source, work_dir
+            source, work_dir, cancel_callback
         )
         if not assets:
             raise RuntimeError("No safely replaceable PDF images were found")
@@ -769,14 +780,10 @@ def compact_pdf(
                 max(1, allocated),
                 preserve_quality_fallbacks=True,
             )
-            for index, asset in enumerate(assets.values()):
-                asset_dir = encoded_dir / str(index)
-                asset_dir.mkdir(exist_ok=True)
-                encode_image_asset(asset, asset_dir)
-            audit_encoded_assets(
-                {},
+            encode_document_images(
                 assets,
-                video_threshold=0.95,
+                encoded_dir,
+                cancel_callback=cancel_callback,
                 image_threshold=image_ssim_threshold,
                 forced=forced,
                 preserve_image_metadata=False,
@@ -795,6 +802,7 @@ def compact_pdf(
         correction_rounds = 0
         giveback_used = False
         while True:
+            check_cancelled(cancel_callback)
             next_attempt = next_target_media_budget(
                 actual_bytes=output.stat().st_size,
                 target_bytes=target_bytes,
@@ -831,7 +839,10 @@ def compact_pdf(
                 }
             )
 
-        render_validation = validate_render_layout(source, output)
+        render_validation = validate_render_layout(
+            source, output, cancel_callback=cancel_callback
+        )
+        check_cancelled(cancel_callback)
         report = {
             "input_kind": "pdf",
             "input_pptx": str(source),

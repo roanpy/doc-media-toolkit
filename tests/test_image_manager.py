@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import random
 import shutil
 import tempfile
 import threading
@@ -277,6 +278,38 @@ class ImageManagerTests(unittest.TestCase):
         self.assertEqual(len(project.assets()), 2)
         self.assertTrue(candidates)
         self.assertEqual(candidates[0]["asset_id"], project.assets()[1]["id"])
+
+    def test_similarity_index_matches_exhaustive_search_and_reuses_results(
+        self,
+    ) -> None:
+        project = ImageProject.create(self.root / "library")
+        rng = random.Random(123)
+        assets = project.assets()
+        for i in range(120):
+            base = rng.getrandbits(64)
+            for bits in (0, 10, 11):
+                digest = base ^ sum(1 << bit for bit in rng.sample(range(64), bits))
+                assets.append(
+                    dict(
+                        id=str(len(assets)),
+                        sha256=f"{len(assets):064x}",
+                        dhash=f"{digest:016x}",
+                        width=100 if bits == 0 else 100 + i % 12,
+                        height=100,
+                    )
+                )
+        project.data["ignored_similar_pairs"] = [
+            project._similar_pair_key(assets[0], assets[1])
+        ]
+        expected = {a["id"] for a in assets if any(project._similar_matches(a["id"]))}
+        _, flags = project.health_snapshot()
+        self.assertEqual({k for k, v in flags.items() if v["similar"]}, expected)
+        with patch("pptx_tools.image_manager._similarity", side_effect=AssertionError):
+            self.assertEqual(
+                project.health_counts(min_height=101)["undersized"], len(assets)
+            )
+        project.data["ignored_similar_pairs"] = []
+        self.assertTrue(project.health_snapshot()[1]["0"]["similar"])
 
     def test_image_health_and_ignored_similar_pairs_persist(self) -> None:
         project = ImageProject.create(self.root / "library")
