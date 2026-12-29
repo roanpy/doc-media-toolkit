@@ -81,11 +81,14 @@ from pptx_tools.appearance import (
 from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
+    LibraryEmptyState,
     OperationWorker,
     connect_library_filter,
+    library_display_path,
     reset_library_filter,
 )
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.ui_widgets import ElidedLabel
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
@@ -1774,10 +1777,11 @@ class MainWindow(QMainWindow):
         project_frame.setObjectName("projectBar")
         project_bar = QHBoxLayout(project_frame)
         project_bar.setContentsMargins(12, 8, 8, 8)
-        self.project_label = QLabel(tr("尚未打开视频库 · 可按主题新建多个独立库"))
+        self.project_label = ElidedLabel(tr("尚未打开视频库 · 可按主题新建多个独立库"))
         self.project_label.setObjectName("projectPath")
         project_bar.addWidget(self.project_label, 1)
         self.new_project_button = QPushButton(tr("新建视频库"))
+        self.new_project_button.setFixedHeight(32)
         self.new_project_button.clicked.connect(self.choose_new_project)
         self.open_project_button = QPushButton(tr("切换 / 打开视频库"))
         self.open_project_button.setProperty("entryAction", True)
@@ -1800,6 +1804,7 @@ class MainWindow(QMainWindow):
             + tr("默认只读，不会修改视频库。")
         )
         self.health_button.clicked.connect(self.run_library_health)
+        project_bar.addWidget(self.new_project_button)
         project_bar.addWidget(self.open_project_button)
         self.project_menu_button = QPushButton(tr("更多"))
         self.project_menu_button.setFixedHeight(32)
@@ -1807,7 +1812,6 @@ class MainWindow(QMainWindow):
         self.project_menu_button.setMenu(self.project_menu)
         self.project_action_targets: list[tuple[Any, QPushButton]] = []
         for label, button in (
-            (tr("新建视频库"), self.new_project_button),
             (tr("库体检"), self.health_button),
             (tr("操作记录"), self.log_panel_button),
             (tr("日志目录"), logs_button),
@@ -2032,12 +2036,10 @@ class MainWindow(QMainWindow):
     def _build_library_panel(self) -> QGroupBox:
         box = QGroupBox(tr("视频源与已知版本"))
         layout = QVBoxLayout(box)
-        self.library_empty = QLabel(
-            tr("先新建或打开一个视频库\n\n可从 PPTX 提取，或导入外部视频自动匹配")
+        self.library_empty = LibraryEmptyState(
+            tr("先新建或打开一个视频库\n\n可从 PPTX 提取，或导入外部视频自动匹配"),
+            self._clear_library_filters,
         )
-        self.library_empty.setObjectName("emptyState")
-        self.library_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.library_empty.setWordWrap(True)
         self.video_tree = VideoLibraryTree()
         self.video_tree.setObjectName("videoLibraryTree")
         self.video_tree.setIndentation(24)
@@ -2157,7 +2159,6 @@ class MainWindow(QMainWindow):
             tr("将选中版本设为以后高清回填 PPTX 使用的权威源。")
         )
         self.review_button = QPushButton(tr("核实版本"))
-        self.review_button.setObjectName("primaryAction")
         self.review_button.clicked.connect(self.review_selected_family)
         self.review_button.setToolTip(
             tr("只核实当前视频族及其跨族重复候选；比较画面、时长、音轨和分辨率，")
@@ -2283,6 +2284,9 @@ class MainWindow(QMainWindow):
         filter_row.setContentsMargins(0, 0, 0, 0)
         self.library_filter_row.setLayout(filter_row)
         self.library_search_label = QLabel(tr("查找"))
+        self.library_search_label.setSizePolicy(
+            QSizePolicy.Fixed, QSizePolicy.Preferred
+        )
         filter_row.addWidget(self.library_search_label)
         self.library_filter_input = QLineEdit()
         self.library_filter_input.setPlaceholderText(tr("筛选名称、路径或哈希"))
@@ -2370,11 +2374,14 @@ class MainWindow(QMainWindow):
         actions_layout.setColumnStretch(0, 1)
         self.library_actions_layout = actions_layout
         layout.addWidget(self.library_actions)
-        layout.addWidget(self.library_empty, 1)
-        layout.addWidget(self.video_tree, 1)
         self.library_panel = box
-        self.library_panel.installEventFilter(self)
         self._build_detail_drawer()
+        browser = QHBoxLayout()
+        browser.addWidget(self.library_empty, 1)
+        browser.addWidget(self.video_tree, 3)
+        browser.addWidget(self.detail_drawer, 2)
+        layout.addLayout(browser, 1)
+        self.detail_drawer.installEventFilter(self)
 
         self.project_action_buttons = [
             self.archive_button,
@@ -2483,17 +2490,17 @@ class MainWindow(QMainWindow):
         drawer_layout.setSpacing(6)
         self._drawer_metrics_widgets: list[QWidget] = []
         header = QHBoxLayout()
-        self.detail_title = QLabel(tr("视频详情"))
+        self.detail_title = ElidedLabel(tr("视频详情"))
         self.detail_title.setObjectName("detailTitle")
-        self.detail_title.setWordWrap(True)
         close_button = QPushButton(tr("关闭"))
-        close_button.setFixedWidth(64)
         close_button.clicked.connect(self._close_detail_drawer)
         header.addWidget(self.detail_title, 1)
         header.addWidget(close_button, 0, Qt.AlignmentFlag.AlignTop)
         drawer_layout.addLayout(header)
+        self._detail_header = header
 
         self.detail_preview = ResponsiveVideoThumbnail(tr("选择视频后显示封面"))
+        self.detail_preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.detail_preview.setObjectName("detailPreview")
         self.detail_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.detail_preview.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2576,15 +2583,14 @@ class MainWindow(QMainWindow):
             setattr(self, attribute, value)
         drawer_layout.addLayout(metrics)
 
-        for attribute, word_wrap in (
-            ("detail_references", False),
-            ("detail_path", True),
-            ("detail_hash", False),
-            ("detail_status", False),
+        for attribute in (
+            "detail_references",
+            "detail_path",
+            "detail_hash",
+            "detail_status",
         ):
-            value = QLabel()
+            value = ElidedLabel() if attribute == "detail_path" else QLabel()
             value.setObjectName("detailValue")
-            value.setWordWrap(word_wrap)
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             drawer_layout.addWidget(value)
             setattr(self, attribute, value)
@@ -2609,39 +2615,47 @@ class MainWindow(QMainWindow):
         actions.addWidget(review_button)
         actions.addWidget(location_button)
         drawer_layout.addLayout(actions)
+        self._detail_actions = actions
+        self.detail_drawer.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         self.detail_drawer.hide()
 
-    def _position_detail_drawer(self) -> None:
-        if not hasattr(self, "detail_drawer"):
-            return
-        tree_rect = self.video_tree.geometry()
-        width = min(540, max(420, round(tree_rect.width() * 0.40)))
-        # Reserve space for header, badge, metric cards, references, status, and actions.
-        reserved = 240 if tree_rect.height() < 340 else 280
-        available_for_media = max(72, tree_rect.height() - reserved)
-        preview_width = max(1, width - 28)
-        preview_height = round(preview_width * 9 / 16)
-        # Keep the 16:9 thumbnail comfortably visible (>= 160px) whenever the tree
-        # container is not severely cramped.
-        media_height = max(160, min(preview_height, available_for_media))
-        compact = tree_rect.height() < 560 or width < 480
-        very_compact = tree_rect.height() < 380
-        self.detail_path.setVisible(not compact)
-        self.detail_hash.setVisible(not compact)
-        self.detail_badge.setVisible(not very_compact)
-        for card in self._drawer_metrics_widgets:
-            card.setVisible(tree_rect.height() >= 340)
-        self.detail_references.setVisible(not very_compact)
-        self.detail_preview.setFixedHeight(media_height)
-        self.detail_video.setFixedHeight(media_height)
-        self.detail_media_stack.setFixedHeight(media_height)
-        self.detail_drawer.setGeometry(
-            tree_rect.right() - width + 1,
-            tree_rect.top(),
-            width,
-            tree_rect.height(),
+    def _fit_detail_contents(self) -> None:
+        """Fit the preview and secondary fields to the space left by essential controls."""
+        drawer = self.detail_drawer
+        layout = drawer.layout()
+        margins = layout.contentsMargins()
+        drawer.setMinimumWidth(
+            self._detail_actions.sizeHint().width()
+            + margins.left()
+            + margins.right()
+            + 2 * drawer.frameWidth()
         )
-        self.detail_drawer.raise_()
+        gap = layout.spacing()
+        width = drawer.contentsRect().width() - margins.left() - margins.right()
+        remaining = drawer.contentsRect().height() - margins.top() - margins.bottom()
+        essentials = [self._detail_header, self._detail_actions, self.detail_status]
+        if not self.detail_seek_bar.isHidden():
+            essentials.append(self.detail_seek_bar)
+        remaining -= sum(item.sizeHint().height() + gap for item in essentials)
+        preview_floor = min(160, max(0, remaining))
+        # Keep the important metadata first. A horizontal row costs one line, not
+        # the sum of its cards. Never use the length of a translated label.
+        for row in (
+            self._drawer_metrics_widgets,
+            (self.detail_references,),
+            (self.detail_path,),
+            (self.detail_badge,),
+            (self.detail_hash,),
+        ):
+            height = max(widget.sizeHint().height() for widget in row) + gap
+            visible = remaining - height >= preview_floor
+            for widget in row:
+                widget.setVisible(visible)
+            if visible:
+                remaining -= height
+        self.detail_media_stack.setFixedHeight(
+            max(preview_floor, min(round(width * 9 / 16), remaining))
+        )
 
     def _update_detail_drawer(self) -> None:
         self.detail_media_player.stop()
@@ -2665,6 +2679,7 @@ class MainWindow(QMainWindow):
         height = int(target.get("height") or 0)
         duration = float(target.get("duration_sec") or 0)
         self.detail_title.setText(family["name"])
+        self.detail_title.setToolTip(family["name"])
         self.detail_badge.setText(
             tr("高清源")
             if target["id"] == family.get("source_variant_id")
@@ -2703,9 +2718,8 @@ class MainWindow(QMainWindow):
             str(target.get("sha256") or target["id"]),
             single_frame=True,
         )
-        self._position_detail_drawer()
         self.detail_drawer.show()
-        self.detail_drawer.raise_()
+        self._fit_detail_contents()
 
     def _sync_detail_play_button(self, state: QMediaPlayer.PlaybackState) -> None:
         self.detail_play_button.setText(
@@ -2902,13 +2916,16 @@ class MainWindow(QMainWindow):
             self.video_tree.setVisible(visible_families > 0)
             self.library_empty.setVisible(visible_families == 0)
             if visible_families == 0:
-                self.library_empty.setText(
-                    tr("没有符合当前条件的视频\n\n清除查找文字，或切换为“全部视频”")
-                )
+                self.library_empty.setText(tr("没有符合当前条件的视频"), filtered=True)
         self.library_stats_label.setText(
             f"{tr('显示 ')}{visible_families}/{total_families}"
         )
         self._update_action_states()
+
+    def _clear_library_filters(self) -> None:
+        reset_library_filter(self.library_filter_input, self.attention_filter_combo)
+        self._apply_library_filter()
+        self.library_filter_input.setFocus()
 
     def _filter_library_by_stat(self, filter_name: str) -> None:
         index = self.attention_filter_combo.findData(filter_name)
@@ -2924,13 +2941,12 @@ class MainWindow(QMainWindow):
         multi_count: int,
         abnormal_count: int,
     ) -> None:
-        compact = getattr(self, "_compact_layout", False)
         counts = {
             "all": (tr("全部"), family_count),
-            "review": (tr("待核") if compact else tr("待核对"), review_count),
+            "review": (tr("待核对"), review_count),
             "unlinked": (tr("无关联"), unlinked_count),
-            "multi": (tr("多版") if compact else tr("多版本"), multi_count),
-            "abnormal": (tr("异常") if compact else tr("文件异常"), abnormal_count),
+            "multi": (tr("多版本"), multi_count),
+            "abnormal": (tr("文件异常"), abnormal_count),
         }
         for key, (title, count) in counts.items():
             self.library_stat_buttons[key].setText(f"{title} {count}")
@@ -3222,9 +3238,7 @@ class MainWindow(QMainWindow):
         self.video_tree.setCurrentItem(None)
         recovered = self.project.recovered_from_backup
         warning = tr("  ·  ⚠ 已从备份恢复") if recovered else ""
-        project_path = str(self.project.root)
-        if len(project_path) > 72:
-            project_path = f"…/{Path(*self.project.root.parts[-3:])}"
+        project_path = library_display_path(self.project.root)
         self.project_label.setText(
             f"{tr('当前视频库：')}{self.project.data['name']}{warning}{tr('  ·  ')}{project_path}"
         )
@@ -3405,17 +3419,11 @@ class MainWindow(QMainWindow):
         ):
             self.update_responsive_layout(event.size().width())
             self._position_operation_log()
-        if watched is getattr(self, "library_panel", None):
-            if event.type() == QEvent.Type.Resize:
-                self._position_detail_drawer()
-            return super().eventFilter(watched, event)
-        if (
-            watched is getattr(self, "video_tree", None)
-            and event.type() in (QEvent.Type.Move, QEvent.Type.Resize)
-            and hasattr(self, "detail_drawer")
-            and self.detail_drawer.isVisible()
+        if watched is getattr(self, "detail_drawer", None) and event.type() in (
+            QEvent.Type.Show,
+            QEvent.Type.Resize,
         ):
-            self._position_detail_drawer()
+            self._fit_detail_contents()
         if watched in {
             getattr(self, "input_summary", None),
             getattr(self, "workflow_files", None),
@@ -3487,15 +3495,7 @@ class MainWindow(QMainWindow):
             self.library_actions_layout.addWidget(self.library_action_row, 0, 1)
         self.library_actions.style().unpolish(self.library_actions)
         self.library_actions.style().polish(self.library_actions)
-        self._set_library_stat_counts(
-            self.video_tree.topLevelItemCount(),
-            int(self.library_version_label.text().split()[0] or 0),
-            int(self.library_stat_buttons["review"].text().split()[-1]),
-            int(self.library_stat_buttons["unlinked"].text().split()[-1]),
-            int(self.library_stat_buttons["multi"].text().split()[-1]),
-            int(self.library_stat_buttons["abnormal"].text().split()[-1]),
-        )
-        # Re-check after count labels update (e.g. English long labels at 1440px).
+        # Hidden stat buttons keep their full labels; resizing never parses UI text.
         if not compact and not force_stack:
             actual_needed = (
                 self.library_filter_row.sizeHint().width()
@@ -3517,11 +3517,6 @@ class MainWindow(QMainWindow):
                     2,
                     Qt.AlignmentFlag.AlignRight,
                 )
-        if hasattr(self, "detail_drawer") and self.detail_drawer.isVisible():
-            self.library_actions.updateGeometry()
-            self.library_panel.layout().activate()
-            self._position_detail_drawer()
-            QTimer.singleShot(0, self._position_detail_drawer)
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
         if self.is_running:
@@ -4289,7 +4284,7 @@ class MainWindow(QMainWindow):
         self.detail_media_stack.setCurrentWidget(self.detail_video)
         self.detail_seek_bar.show()
         self.detail_drawer.show()
-        self.detail_drawer.raise_()
+        self._fit_detail_contents()
         self.detail_media_player.play()
 
     def move_selected_variant(self) -> None:

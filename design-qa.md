@@ -1,8 +1,44 @@
 # Desktop UI Design QA
 
-final result: passed
+## Desktop design contract
 
-## Current revalidation (2026-12-29)
+Applies to all four workspaces, dialogs and future tools. This is the design
+source of truth; the dated checks below describe past runs, not a blanket pass.
+
+1. **Orient** — keep one shared header and a stable tool order. Orange marks
+   the active workspace and the principal task action. Use blue for opening,
+   adding and selection; use a tinted surface for filters. Show status in
+   words as well as color. Keep keyboard focus visible.
+2. **Work** — put the file or asset name first, metadata second. Prefer
+   moving secondary actions or wrapping a toolbar to shrinking all text.
+   Keep the 16/12/11 px title, control and metadata hierarchy. Preserve file
+   extensions where possible and expose complete names on hover.
+3. **Recover** — distinguish no library, empty library, no matches, loading
+   and failure. Offer a direct way back from no matches. Explain required
+   inputs before submission and keep valid values on retry. Switching tabs,
+   resizing or changing theme must not start a job or overwrite a queue.
+   Closing a confirmation or pressing Escape cancels. Default Enter must
+   never overwrite a file. Keep button order and accent independent of consent.
+4. **Verify** — use isolated settings and synthetic data. Check both palettes
+   and languages at compact and normal widths, including long names, mixed
+   file types, zero results, keyboard focus, disabled actions and recovery.
+   Use 4.5:1 for ordinary text and 3:1 for focus indicators as design targets.
+   Verify actual renders, not just widget bounds. Record platform gaps.
+
+**Do not** parse state from rendered labels or choose field widths by language.
+Measure the controls and leave the list scrollable while details are open.
+Do not introduce page-specific palettes, decorative gradients, emoji
+controls, nested dashboard cards, or extra button variants to solve spacing.
+Never recolor document pixels, change export settings for visual consistency,
+or expose private paths in public examples. Do not add a new UI framework
+or duplicate a widget shared by two workspaces. Extend `appearance.py`,
+`ui_theme.py`, `ui_widgets.py` and `media_manager_ui.py` in `src/pptx_tools/`.
+
+**Rollout order:** resolve misleading controls and clipped content first,
+then align repeated interactions across tools. Defer larger layout changes
+until a reproducible workflow or timing measurement justifies them.
+
+## Historical baseline (2026-12-29, before the split video detail view)
 
 - Semantic theme refactor (`pptx_tools.appearance.SEMANTIC_PALETTE`) verified in
   both dark (graphite-blue) and light (layered slate-gray) modes across Chinese

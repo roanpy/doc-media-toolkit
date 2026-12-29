@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import re
 import shutil
 import sys
@@ -17,7 +18,6 @@ from PySide6.QtCore import (
     QFileInfo,
     QObject,
     QPoint,
-    QRect,
     QSettings,
     QSize,
     Qt,
@@ -32,7 +32,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QDialog,
     QFileDialog,
     QFileIconProvider,
     QFrame,
@@ -66,7 +65,6 @@ from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.preferences import toolkit_settings
 from pptx_tools.ui_theme import (
     CleanComboBox,
-    SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
     format_user_file_size,
@@ -76,6 +74,7 @@ from pptx_tools.ui_widgets import (
     CleanDoubleSpinBox,
     ElidedLabel,
     FileListWidget as _SharedFileListWidget,
+    StyledDialog,
     SemanticStatusDelegate,
 )
 from pptx_tools.video_manager import (
@@ -157,7 +156,9 @@ STRINGS = {
         "subtitle": "压缩 PPTX 内嵌媒体，也支持独立图片、视频与 DOCX/PDF/XLSX 压缩",
         "settings_title": "压缩设置",
         "target_label": "目标大小 (MB)",
-        "target_group_label": "文件大小",
+        "target_group_label": "目标 (MB)",
+        "target_required": "必填",
+        "batch_document_target": "队列包含需指定大小的文档。每个文件都使用 {size} MB 作为压缩目标，继续吗？",
         "target_placeholder": "留空按预设",
         "queue_title": "文件列表",
         "empty_queue": "拖入 PPTX / 图片 / 视频 / 文档",
@@ -322,6 +323,8 @@ STRINGS = {
         "settings_title": "Compression",
         "target_label": "Target size (MB)",
         "target_group_label": "Size (MB)",
+        "target_required": "Required",
+        "batch_document_target": "Documents in this batch require a target size. Use {size} MB as the target for each file?",
         "target_placeholder": "Optional",
         "queue_title": "Files",
         "empty_queue": "Drop files here",
@@ -893,137 +896,6 @@ class CompressionWorker(QObject):
         self.progress.emit(percent, localize_progress_label(label, self.language))
 
 
-class StyledDialog(QDialog):
-    def __init__(
-        self,
-        parent: QWidget,
-        title: str,
-        message: str,
-        buttons: list[tuple[str, str, bool]],
-    ) -> None:
-        super().__init__(parent)
-        self.result_key = buttons[0][1] if buttons else "ok"
-        self.setModal(True)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(440)
-        self.setObjectName("styledDialog")
-
-        # Start invisible to hide macOS window cascading jump
-        self.setWindowOpacity(0.0)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-
-        # Wait to center until layout is fully constructed
-        title_label = QLabel(title)
-        title_label.setObjectName("dialogTitle")
-        layout.addWidget(title_label)
-
-        body_label = QLabel(message)
-        body_label.setObjectName("dialogBody")
-        body_label.setWordWrap(True)
-        layout.addWidget(body_label)
-
-        button_row = QHBoxLayout()
-        button_row.setSpacing(8)
-        button_row.addStretch(1)
-        for label, key, primary in buttons:
-            button = QPushButton(label)
-            button.setObjectName("dialogPrimaryButton" if primary else "dialogButton")
-            button.setFixedHeight(40)
-            button.clicked.connect(
-                lambda _checked=False, value=key: self.accept_result(value)
-            )
-            button_row.addWidget(button)
-        layout.addLayout(button_row)
-
-        apply_sheet(
-            self,
-            """
-            QDialog#styledDialog {
-                background: #0b1017;
-            }
-            QLabel#dialogTitle {
-                color: #f8fafc;
-                font-size: 16px;
-                font-weight: 600;
-            }
-            QLabel#dialogBody {
-                color: #cbd5e1;
-                font-size: 11px;
-                line-height: 1.35;
-            }
-            QPushButton {
-                background: #18212d;
-                color: #f8fafc;
-                border: 1px solid #334155;
-                border-radius: 10px;
-                padding: 6px 14px;
-                min-width: 90px;
-                font-size: 11px;
-                font-weight: 600;
-            }
-            QPushButton#dialogPrimaryButton {
-                background: #f97316;
-                border: 1px solid #fb923c;
-            }
-            QPushButton:hover {
-                background: #202b39;
-            }
-            QPushButton#dialogPrimaryButton:hover {
-                background: #ea580c;
-            }
-            """
-            + SHARED_DIALOG_QSS,
-        )
-
-        # We use QTimer in showEvent instead of __init__ to beat macOS window cascading.
-
-    def accept_result(self, key: str) -> None:
-        self.result_key = key
-        self.accept()
-
-    def showEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().showEvent(event)
-        from PySide6.QtCore import QTimer
-
-        QTimer.singleShot(0, self._force_center)
-        QTimer.singleShot(16, self._force_center)
-
-    def _force_center(self) -> None:
-        self.adjustSize()
-        parent = self.parentWidget()
-        anchor = None
-        if parent is not None and parent.isVisible():
-            anchor = (
-                parent.window()
-                if parent.window() and parent.window().isVisible()
-                else parent
-            )
-        elif QApplication.activeWindow() is not None:
-            anchor = QApplication.activeWindow()
-
-        if anchor is not None:
-            if anchor.isWindow():
-                parent_rect = anchor.frameGeometry()
-            else:
-                parent_rect = QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size())
-        else:
-            screen = self.screen() or QApplication.primaryScreen()
-            if screen is None:
-                self.setWindowOpacity(1.0)
-                return
-            parent_rect = screen.availableGeometry()
-
-        target_x = parent_rect.x() + (parent_rect.width() - self.width()) // 2
-        target_y = parent_rect.y() + (parent_rect.height() - self.height()) // 2
-        self.move(target_x, target_y)
-
-        # Make visible after moving to center
-        self.setWindowOpacity(1.0)
-
-
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         app = QApplication.instance()
@@ -1253,10 +1125,17 @@ class MainWindow(QMainWindow):
         target_group_label = QLabel(self.text["target_group_label"])
         target_group_label.setObjectName("fieldLabel")
         target_group_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        target_group_label.setContentsMargins(8, 0, 0, 0)
         self.target_input = QLineEdit()
+        target_group_label.setBuddy(self.target_input)
+        self.target_input.setAccessibleName(self.text["target_label"])
         self.target_input.setPlaceholderText(self.text["target_placeholder"])
-        self.target_input.setMinimumWidth(108 if self.language == "zh" else 88)
+        hint_width = max(
+            self.target_input.fontMetrics().horizontalAdvance(self.text[key])
+            for key in ("target_placeholder", "target_required")
+        )
+        self.target_input.setMinimumWidth(
+            hint_width + self.target_input.minimumSizeHint().width()
+        )
         self.target_input.setMinimumHeight(control_row_height)
         self.target_input.setAlignment(Qt.AlignCenter)
         self.target_input.textChanged.connect(self.on_target_changed)
@@ -1268,10 +1147,8 @@ class MainWindow(QMainWindow):
         target_group_layout.setContentsMargins(0, 0, 0, 0)
         target_group_layout.setSpacing(4)
         target_group_label.setContentsMargins(0, 0, 0, 0)
-        target_group_label.setFixedWidth(52 if self.language == "zh" else 68)
         target_group_layout.addWidget(target_group_label)
         target_group_layout.addWidget(self.target_input, 1)
-        target_group.setMinimumWidth(166 if self.language == "zh" else 164)
         target_group.setMinimumHeight(control_row_height)
         target_group.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
@@ -1782,7 +1659,7 @@ class MainWindow(QMainWindow):
                 "Output",
                 "Change",
                 "Status",
-                "Output location",
+                "Location",
             ]
         )
         self.results_tree.setRootIsDecorated(False)
@@ -2334,8 +2211,7 @@ class MainWindow(QMainWindow):
             message,
             buttons or [(self.text["ok_button"], "ok", True)],
         )
-        dialog.exec()
-        return dialog.result_key
+        return dialog.result_key if dialog.exec() else "cancel"
 
     def show_help(self) -> None:
         self.show_dialog(self.text["help_title"], self.text["help_body"])
@@ -2396,6 +2272,13 @@ class MainWindow(QMainWindow):
         return self.text[key] if key else ""
 
     def refresh_file_list(self) -> None:
+        required = self._requires_target(self.pending_paths())
+        self.target_input.setPlaceholderText(
+            self.text["target_required" if required else "target_placeholder"]
+        )
+        self.target_input.setToolTip(
+            self.text["document_target_required_body" if required else "target_label"]
+        )
         selected_paths = {
             Path(item.data(Qt.ItemDataRole.UserRole))
             for item in self.file_list.selectedItems()
@@ -2535,7 +2418,9 @@ class MainWindow(QMainWindow):
             estimate = self.text["total_estimate_ready"].format(
                 count=count, size=format_file_size(round(total_estimate * 1024 * 1024))
             )
-            message = f"共 {count} 个" if self.language == "zh" else f"{count} file(s)"
+            message = f"共 {count} 个"
+            if self.language == "en":
+                message = "1 file" if count == 1 else f"{count} files"
             tooltip = self.text["ready_status"].format(count=count)
             tooltip = f"{estimate}\n{tooltip}"
         self.total_estimate_label.setText(message)
@@ -2626,7 +2511,10 @@ class MainWindow(QMainWindow):
         value = self.target_input.text().strip()
         if not value:
             return None
-        return float(value)
+        size = float(value)
+        if not math.isfinite(size):
+            raise ValueError("Target size must be finite")
+        return size
 
     def current_settings_signature(
         self,
@@ -2714,6 +2602,10 @@ class MainWindow(QMainWindow):
             self.current_file_label.setText(
                 self.text["ready_status"].format(count=len(self.input_paths))
             )
+
+    @staticmethod
+    def _requires_target(paths: list[Path]) -> bool:
+        return any(path.suffix.lower() in DOCUMENT_INPUT_EXTENSIONS for path in paths)
 
     def pending_paths(self) -> list[Path]:
         runnable_states = {"pending", "queued", "running", "stopped"}
@@ -3693,28 +3585,38 @@ class MainWindow(QMainWindow):
             self.show_dialog(
                 self.text["invalid_size_title"], self.text["invalid_size_number"]
             )
+            self.target_input.setFocus()
             return
         if target_size_mb is not None and target_size_mb <= 0:
             self.show_dialog(
                 self.text["invalid_size_title"], self.text["invalid_size_positive"]
             )
+            self.target_input.setFocus()
             return
+        pending_paths = selected_paths or self.pending_paths()
+        requires_target = self._requires_target(pending_paths)
         if (
             quality_mode == "safe"
             and target_size_mb is not None
-            and len(self.input_paths) > 1
+            and len(pending_paths) > 1
         ):
+            choices = [(self.text["overwrite_cancel_button"], "cancel", False)]
+            if not requires_target:
+                choices.append((self.text["preset_button"], "preset", True))
+            choices.append((self.text["continue_button"], "continue", requires_target))
             answer = self.show_dialog(
                 self.text["batch_size_title"],
-                self.text["batch_size_body"],
-                [
-                    (self.text["preset_button"], "preset", True),
-                    (self.text["continue_button"], "continue", False),
-                ],
+                self.text["batch_document_target"].format(size=target_size_mb)
+                if requires_target
+                else self.text["batch_size_body"],
+                choices,
             )
-            if answer == "preset":
+            if answer == "preset" and not requires_target:
                 target_size_mb = None
                 self.target_input.clear()
+                pending_paths = selected_paths or self.pending_paths()
+            elif answer != "continue":
+                return
 
         profile = self.profile_select.currentData() or "high"
         image_profile = self.image_profile_select.currentData() or "high"
@@ -3728,20 +3630,18 @@ class MainWindow(QMainWindow):
                 self.text["no_media_profile_title"], self.text["no_media_profile_body"]
             )
             return
-        pending_paths = selected_paths or self.pending_paths()
         if not pending_paths:
             self.show_dialog(
                 self.text["no_pending_title"], self.text["no_pending_body"]
             )
             return
-        if any(
-            path.suffix.lower() in DOCUMENT_INPUT_EXTENSIONS for path in pending_paths
-        ):
+        if self._requires_target(pending_paths):
             if target_size_mb is None:
                 self.show_dialog(
                     self.text["document_target_required_title"],
                     self.text["document_target_required_body"],
                 )
+                self.target_input.setFocus()
                 return
             if image_profile == "none":
                 self.show_dialog(

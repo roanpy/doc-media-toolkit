@@ -427,6 +427,22 @@ QDialog QPushButton:hover {
 QDialog QPushButton:focus {
     border: 2px solid @focus;
 }
+QDialog#styledDialog QLabel#dialogBody {
+    color: @textSecondary;
+    font-size: 11px;
+}
+QDialog#styledDialog QPushButton#dialogPrimaryButton {
+    background: @accent;
+    color: #ffffff;
+    border: 1px solid @accent;
+    font-weight: 600;
+}
+QDialog#styledDialog QPushButton#dialogPrimaryButton:hover {
+    background: @accentHover;
+}
+QDialog#styledDialog QPushButton#dialogPrimaryButton:focus {
+    border: 2px solid @focus;
+}
 QDialog QLineEdit, QDialog QComboBox, QDialog QSpinBox,
 QDialog QDoubleSpinBox {
     background: @surfaceRaised;

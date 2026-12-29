@@ -3,15 +3,54 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QSignalBlocker, QTimer, Signal, Slot
-from PySide6.QtWidgets import QComboBox, QLineEdit
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtWidgets import (
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+from pptx_tools.manager_i18n import tr
 from pptx_tools.ui_theme import SHARED_DIALOG_QSS, SHARED_MAIN_QSS
 
 
 LOGGER = logging.getLogger("pptx_tools.media_manager_ui")
+
+
+def library_display_path(root: Path) -> str:
+    """Keep the containing folder for context; exact location stays in the tooltip."""
+    return f"…/{root.parent.name}/{root.name}" if len(root.parts) > 3 else str(root)
+
+
+class LibraryEmptyState(QWidget):
+    """Keep first use, empty libraries and filtered results visually distinct."""
+
+    def __init__(self, message: str, reset: Callable[[], None]) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignVCenter)
+        self.message = QLabel()
+        self.message.setObjectName("emptyState")
+        self.message.setAlignment(Qt.AlignCenter)
+        self.message.setWordWrap(True)
+        self.reset_button = QPushButton(tr("清除筛选"))
+        self.reset_button.clicked.connect(reset)
+        layout.addWidget(self.message)
+        layout.addWidget(self.reset_button, 0, Qt.AlignHCenter)
+        self.setText(message)
+
+    def text(self) -> str:
+        return self.message.text()
+
+    def setText(self, text: str, *, filtered: bool = False) -> None:  # noqa: N802
+        self.message.setText(text)
+        self.reset_button.setVisible(filtered)
 
 
 def reset_library_filter(field: QLineEdit, combo: QComboBox) -> None:
@@ -131,7 +170,7 @@ QLabel#emptyState {
     border: 0;
     border-radius: 8px;
     color: @textMuted;
-    padding: 20px;
+    padding: 6px;
     font-size: 12px;
     font-weight: 500;
 }
@@ -410,16 +449,6 @@ QPushButton#dangerAction:disabled {
     border-color: transparent;
     color: @disabledText;
 }
-QFrame#projectBar QPushButton[entryAction="true"]:enabled {
-    background: @accent;
-    border: 1px solid @accent;
-    color: #ffffff;
-    font-weight: 600;
-}
-QFrame#projectBar QPushButton[entryAction="true"]:hover:enabled {
-    background: @accentHover;
-    border-color: @accentHover;
-}
 QFrame#projectBar QPushButton[entryAction="true"]:focus {
     border: 2px solid @focus;
 }
@@ -446,10 +475,13 @@ QPushButton#statFilter:hover {
     color: @textPrimary;
 }
 QPushButton#statFilter:checked {
-    background: @accent;
-    border-color: @accent;
-    color: #ffffff;
+    background: @accentTint;
+    border-color: @accentBorder;
+    color: @accentText;
     font-weight: 600;
+}
+QPushButton#statFilter:focus, QPushButton#primaryAction:focus {
+    border: 2px solid @focus;
 }
 QPushButton#logShelf {
     background: @navigation;

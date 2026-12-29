@@ -11,6 +11,8 @@
 
 ## 验证路径（本地，无需 CI）
 
+桌面界面变更先读 [design-qa.md](design-qa.md) 的 Desktop design contract，按其中的全局规范、禁用项和验收矩阵复核。历史验收不代替本轮实测。
+
 ```bash
 uv sync --locked --all-extras
 QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests .venv/bin/python scripts/run_tests_isolated.py
