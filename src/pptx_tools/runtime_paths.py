@@ -9,15 +9,12 @@ from pathlib import Path
 def absolute_env_path(key: str) -> Path | None:
     """Never interpret a relative override against a document's working directory."""
     value = os.environ.get(key, "").strip()
-    if not value:
+    if not value or not os.path.isabs(value):
         return None
-    try:
-        path = Path(value).expanduser()
-    except (RuntimeError, ValueError):
+    if ".." in value.replace("\\", "/").split("/"):
         return None
-    if not path.is_absolute() or ".." in path.parts:
-        return None
-    return path
+    path = Path(os.path.normpath(value))
+    return path if path.is_absolute() else None
 
 
 def executable_override(key: str) -> Path | None:

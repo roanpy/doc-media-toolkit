@@ -10,6 +10,20 @@ from pptx_tools.video_manager import VideoProject
 
 
 class ProjectManifestTest(unittest.TestCase):
+    def test_library_directory_named_like_manifest_does_not_open_its_parent(self):
+        for project_type in (ImageProject, VideoProject):
+            with (
+                self.subTest(project=project_type.__name__),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                sample = project_type.create(Path(tmp) / "sample")
+                name = sample.manifest_path.name
+                project = project_type.create(Path(tmp) / name)
+                with patch.object(Path, "home", return_value=Path(tmp)):
+                    self.assertEqual(
+                        project_type.open(Path("~") / name).root, project.root
+                    )
+
     def test_non_file_backup_is_rejected_before_open(self):
         for project_type in (ImageProject, VideoProject):
             with (

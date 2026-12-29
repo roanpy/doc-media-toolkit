@@ -25,15 +25,21 @@ class StandaloneBuildTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("shutil.which", return_value=None),
+            patch("shutil.which", return_value="untrusted/MpCmdRun.exe"),
+            patch(
+                "scripts.scan_release_artifact._windows_program_data"
+            ) as known_folder,
         ):
             tool = Path(tmp) / "Microsoft/Windows Defender/Platform/1/MpCmdRun.exe"
             tool.parent.mkdir(parents=True)
             tool.touch()
             (tool.parents[1] / "2/MpCmdRun.exe").mkdir(parents=True)
-            with patch.dict(os.environ, {"ProgramData": tmp}):
-                self.assertEqual(_find_defender(), str(tool.resolve()))
             with patch.dict(os.environ, {"ProgramData": "."}):
+                known_folder.return_value = Path(tmp)
+                self.assertEqual(_find_defender(), str(tool.resolve()))
+                known_folder.return_value = Path(".")
+                self.assertIsNone(_find_defender())
+                known_folder.return_value = None
                 self.assertIsNone(_find_defender())
 
     def test_gui_and_cli_exclude_unused_pillow_math(self) -> None:

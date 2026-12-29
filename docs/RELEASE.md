@@ -241,7 +241,9 @@ python scripts\scan_release_artifact.py `
 ```
 
 The malware helper uses an explicitly selected scanner, ClamAV, or Windows
-Defender (`MpCmdRun.exe`). If none is installed it returns `unavailable` and a
+Defender (`MpCmdRun.exe`). Automatic Defender discovery uses the Windows
+ProgramData known folder, not the process's `PATH` or `ProgramData` overrides.
+If no scanner is found it returns `unavailable` and a
 non-zero exit code; it never infers cleanliness from codesigning, Gatekeeper, or
 the absence of a scanner. A real public package therefore needs a clean report
 from a scanner on macOS and on Windows, plus the matching native inventory.

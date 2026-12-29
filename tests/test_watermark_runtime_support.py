@@ -103,7 +103,12 @@ class RuntimeOverrideTest(unittest.TestCase):
             tool = root / "ffmpeg.exe"
             tool.touch()
             tool.chmod(0o700)
-            for value in (".", str(root), str(root / ".." / root.name / tool.name)):
+            for value in (
+                ".",
+                "~/ffmpeg.exe",
+                str(root),
+                str(root / ".." / root.name / tool.name),
+            ):
                 with self.subTest(value=value), patch.dict(os.environ, {key: value}):
                     self.assertIsNone(executable_override(key))
                     with self.assertRaises(SystemExit):
