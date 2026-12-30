@@ -23,6 +23,8 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH=src:tests .venv/bin/python scripts/run_test
 
 打包验证（仅在维护者要求时）：`.venv/bin/python scripts/build_standalone.py --help`，产物仅在 `dist/`，不入库。
 
+下载目录只接收验收通过的最终安装包。源码副本、虚拟环境、打包工作区、解包检查、日志和备份不得放入下载目录（包括隐藏子目录）。在项目或专用缓存目录构建，完成后只复制指定成品并比对 SHA-256，禁止整目录复制。
+
 ## 提交与合并
 
 - 分支命名 `agent/<描述>`，通过 PR 合入 `main`（main 受保护，直接 push 会被拒）。

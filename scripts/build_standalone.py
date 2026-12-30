@@ -91,7 +91,9 @@ def parse_args() -> argparse.Namespace:
         "--dmg", action="store_true", help="Build a macOS DMG for the GUI app."
     )
     parser.add_argument(
-        "--dmg-output", type=Path, help="Override macOS DMG output path."
+        "--dmg-output",
+        type=Path,
+        help="DMG build path outside the download folder (default: dist/).",
     )
     parser.add_argument(
         "--bundle-ffmpeg",
@@ -178,6 +180,8 @@ def normalize_args(args: argparse.Namespace, project_root: Path) -> argparse.Nam
 
     if args.name is None:
         args.name = "Doc Media Toolkit"
+    if not args.name.strip(" .") or re.search(r"[/\\:]", args.name):
+        raise SystemExit("--name must be a single filename, not a path.")
     if args.experimental and "experimental" not in args.name.lower():
         args.name = f"{args.name} Experimental"
 
@@ -193,6 +197,34 @@ def normalize_args(args: argparse.Namespace, project_root: Path) -> argparse.Nam
 
 def binary_name(name: str) -> str:
     return f"{name}.exe" if os.name == "nt" else name
+
+
+def downloads_directory() -> Path | None:
+    from PySide6.QtCore import QStandardPaths
+
+    location = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.DownloadLocation
+    )
+    if not location or Path(location) == Path.home():
+        return None
+    return Path(location).resolve()
+
+
+def check_build_paths(*paths: Path) -> None:
+    """Also cover shared folders owned by a different user or host OS."""
+    download_root = downloads_directory()
+    for path in paths:
+        absolute = path.expanduser().absolute()
+        resolved = absolute.resolve()
+        if (download_root and resolved.is_relative_to(download_root)) or any(
+            re.fullmatch(r"download(s)?|下载项?", part, re.IGNORECASE)
+            for candidate in (absolute, resolved)
+            for part in candidate.parts
+        ):
+            raise SystemExit(
+                f"Build path is inside a download folder: {path}. "
+                "Build elsewhere and copy only the verified installer there."
+            )
 
 
 def experimental_dist_root(project_root: Path) -> Path:
@@ -721,18 +753,15 @@ def macos_arch_label() -> str:
     return {"arm64": "arm64", "x86_64": "x64"}.get(machine, machine)
 
 
-def default_dmg_output_path(project_root: Path, app_name: str) -> Path:
-    return project_root / "dist" / f"{app_name}-macOS-{macos_arch_label()}.dmg"
-
-
 def create_macos_dmg(app_bundle: Path, dmg_path: Path, volume_name: str) -> None:
     if not app_bundle.exists():
         raise SystemExit(f"App bundle not found for DMG creation: {app_bundle}")
 
     dmg_path.parent.mkdir(parents=True, exist_ok=True)
-    dmg_path.unlink(missing_ok=True)
-
-    with tempfile.TemporaryDirectory(prefix="ppt_tools_dmg_") as temp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix=".dmt-dmg-", dir=dmg_path.parent
+    ) as temp_dir:
+        candidate = Path(temp_dir) / "candidate.dmg"
         staging_dir = Path(temp_dir) / "staging"
         staging_dir.mkdir(parents=True, exist_ok=True)
         shutil.copytree(app_bundle, staging_dir / app_bundle.name, symlinks=True)
@@ -748,10 +777,11 @@ def create_macos_dmg(app_bundle: Path, dmg_path: Path, volume_name: str) -> None
                 "-ov",
                 "-format",
                 "UDZO",
-                str(dmg_path),
+                str(candidate),
             ],
             check=True,
         )
+        candidate.replace(dmg_path)
 
 
 def notarize_macos_dmg(dmg_path: Path, keychain_profile: str) -> None:
@@ -774,13 +804,50 @@ def notarize_macos_dmg(dmg_path: Path, keychain_profile: str) -> None:
 
 def main() -> int:
     require_release_python()
-    args = normalize_args(parse_args(), Path(__file__).resolve().parents[1])
     project_root = Path(__file__).resolve().parents[1]
+    args = normalize_args(parse_args(), project_root)
     dist_root = (
         experimental_dist_root(project_root)
         if args.experimental
         else project_root / "dist"
     )
+    dmg_path = None
+    if args.dmg:
+        dmg_path = args.dmg_output or (
+            dist_root / f"{args.name}-macOS-{macos_arch_label()}.dmg"
+        )
+        if dmg_path.suffix.lower() != ".dmg":
+            raise SystemExit("--dmg-output must end with .dmg")
+    # Run before importing PyInstaller or replacing any previous output.
+    build_root = project_root / "build"
+    paths = [
+        Path(__file__),
+        Path.cwd(),
+        Path(sys.prefix),
+        Path(sys.base_prefix),
+        build_root,
+        dist_root / args.name,
+        dist_root / binary_name(args.name),
+        dist_root / f"{args.name}.app",
+    ]
+    if dmg_path is not None:
+        paths.append(dmg_path)
+    for key in ("TMPDIR", "TEMP", "TMP", "PYINSTALLER_CONFIG_DIR"):
+        if os.environ.get(key):
+            paths.append(Path(os.environ[key]))
+    check_build_paths(*paths)
+    build_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="dmt-", dir=build_root) as workspace:
+        return build_package(args, project_root, dist_root, Path(workspace), dmg_path)
+
+
+def build_package(
+    args: argparse.Namespace,
+    project_root: Path,
+    dist_root: Path,
+    workspace: Path,
+    dmg_path: Path | None,
+) -> int:
     entrypoint = project_root / (
         "pptx_tools_gui.py" if args.gui else "pptx_tools_cli.py"
     )
@@ -799,9 +866,9 @@ def main() -> int:
         "--distpath",
         str(dist_root),
         "--workpath",
-        str(project_root / "build" / "pyinstaller"),
+        str(workspace / "pyinstaller"),
         "--specpath",
-        str(project_root / "build" / "spec"),
+        str(workspace / "spec"),
         "--paths",
         str(project_root / "src"),
         "--add-data",
@@ -909,17 +976,9 @@ def main() -> int:
         bundle = dist_root / args.name
         verify_pillow_bundle(bundle / binary_name(args.name), bundle)
 
-    if args.dmg:
+    if dmg_path is not None:
         app_bundle = dist_root / f"{args.name}.app"
-        dmg_path = (
-            args.dmg_output.expanduser().resolve()
-            if args.dmg_output is not None
-            else (
-                dist_root / f"{args.name}-macOS-{macos_arch_label()}.dmg"
-                if args.experimental
-                else default_dmg_output_path(project_root, args.name)
-            )
-        )
+        dmg_path = dmg_path.expanduser().absolute()
         create_macos_dmg(app_bundle, dmg_path, args.name)
         notarize_macos_dmg(dmg_path, args.notary_profile)
     return 0

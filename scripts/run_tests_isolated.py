@@ -28,7 +28,11 @@ def run_batch(names: list[str]) -> int:
         unittest.defaultTestLoader.loadTestsFromNames(names)
     )
     exit_code = 0 if result.wasSuccessful() else 1
-    if any(name.startswith(ISOLATED_PREFIX) for name in names):
+    # On Windows an abrupt exit can unload PySide6 before Qt finishes
+    # teardown, turning a passing offscreen test into an access violation.
+    if sys.platform != "win32" and any(
+        name.startswith(ISOLATED_PREFIX) for name in names
+    ):
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(exit_code)
@@ -56,7 +60,8 @@ def main() -> int:
         )
     )
     for batch in batches:
-        attempts = 2 if any(name.startswith(ISOLATED_PREFIX) for name in batch) else 1
+        retry_gui = sys.platform != "win32" and batch[0].startswith(ISOLATED_PREFIX)
+        attempts = 2 if retry_gui else 1
         for attempt in range(attempts):
             result = subprocess.run(
                 [sys.executable, __file__, "--batch", *batch],
