@@ -27,6 +27,15 @@ blocked further dispatches.
 
 ## Build Commands
 
+Build from a checkout outside the download folder. Keep source snapshots,
+virtual environments, temporary files, unpacked verification copies and backups
+in the project or a dedicated cache, never in a watched delivery folder.
+`build_standalone.py` checks paths before replacing output and removes its
+per-run PyInstaller workspace under `build/` on success or failure. Use `dist/`
+for the candidate, including custom `--dmg-output` paths. After verification,
+copy only the requested finished file and compare SHA-256 at both ends.
+Never copy the entire build tree or individual files from an onedir bundle.
+
 The source-pinned FFmpeg build requires a C toolchain, `make`, `curl`, `tar`, and
 `pkg-config` or compatible `pkgconf`. On macOS, install the same prerequisites as
 the candidate workflow with `brew install nasm pkgconf`; on Windows use the

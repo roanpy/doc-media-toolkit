@@ -67,6 +67,9 @@
 
 ## 5. 自动化门禁
 
+Windows 离屏 GUI 测试必须让 Python 和 Qt 正常退出，逐个检查子进程退出码。
+即使已输出 `OK`，退出异常也算失败，不自动重试或忽略。
+
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python scripts/run_tests_isolated.py
 ruff check src/ tests/ scripts/

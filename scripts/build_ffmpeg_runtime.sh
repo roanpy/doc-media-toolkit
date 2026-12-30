@@ -19,7 +19,25 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 
+# This script also ships standalone in the corresponding-source archive.
+# Check the nearest existing ancestor before creating any output or archives.
+check_staging_dir() (
+  shopt -s nocasematch
+  local path="$1" parent="$1"
+  while [[ ! -d "$parent" && "$parent" == */* ]]; do
+    parent="${parent%/*}"
+  done
+  [[ -d "$parent" ]] || parent=.
+  local blocked='/(download(s)?|下载项?)/'
+  if [[ "/$path/" =~ $blocked || "$(cd "$parent" && pwd -P)/" =~ $blocked ]]; then
+    echo "Build outside the download folder; copy only the verified installer there." >&2
+    exit 2
+  fi
+)
+
 output_dir="$1"
+check_staging_dir "$output_dir"
+check_staging_dir "${TMPDIR:-/tmp}"
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd)"
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/doc-media-ffmpeg.XXXXXX")"

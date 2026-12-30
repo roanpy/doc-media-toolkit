@@ -21,6 +21,120 @@ from scripts.build_standalone import (
 
 
 class StandaloneBuildTests(unittest.TestCase):
+    def test_downloads_staging_is_rejected_before_build_or_cleanup(self):
+        from scripts import build_standalone as build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocked = root / "下载" / ".hidden"
+            for script, argv, env in (
+                (blocked / "scripts/build_standalone.py", ["--gui"], {}),
+                (
+                    root / "scripts/build_standalone.py",
+                    ["--dmg", "--dmg-output", str(blocked / "release.dmg")],
+                    {},
+                ),
+                (
+                    root / "scripts/build_standalone.py",
+                    ["--cli"],
+                    {"TMPDIR": str(blocked)},
+                ),
+            ):
+                with (
+                    self.subTest(script=script, argv=argv),
+                    patch.object(build, "__file__", str(script)),
+                    patch.object(build, "require_release_python"),
+                    patch.object(build, "host_platform", return_value="macos"),
+                    patch.object(sys, "argv", ["build_standalone.py", *argv]),
+                    patch.dict(os.environ, env),
+                    patch.object(build, "build_package") as package,
+                    self.assertRaisesRegex(SystemExit, "download folder"),
+                ):
+                    build.main()
+                package.assert_not_called()
+                self.assertFalse(blocked.parent.exists())
+                self.assertFalse((root / "build").exists())
+
+    def test_redirected_downloads_and_similar_names(self):
+        from scripts import build_standalone as build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(
+                build, "downloads_directory", return_value=root.resolve() / "inbox"
+            ):
+                build.check_build_paths(root / "download-cache")
+                for folder in ("inbox", "DOWNLOAD", "下载", "下载项"):
+                    with (
+                        self.subTest(folder=folder),
+                        self.assertRaisesRegex(SystemExit, "download folder"),
+                    ):
+                        build.check_build_paths(root / folder / ".release")
+
+    def test_build_rejects_symlink_to_downloads(self):
+        from scripts.build_standalone import check_build_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            try:
+                (root / "dist").symlink_to(root / "下载", target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    self.skipTest("Windows account cannot create symbolic links")
+                raise
+            with self.assertRaisesRegex(SystemExit, "download folder"):
+                check_build_paths(root / "dist" / "release.dmg")
+
+    def test_package_name_cannot_redirect_cleanup(self):
+        from scripts import build_standalone as build
+
+        for name in ("", "..", "../outside", r"..\outside", "C:outside"):
+            with (
+                self.subTest(name=name),
+                patch.object(sys, "argv", ["build_standalone.py", "--name", name]),
+                self.assertRaisesRegex(SystemExit, "--name"),
+            ):
+                build.normalize_args(build.parse_args(), Path.cwd())
+
+    def test_build_workspace_removed_after_error(self):
+        from scripts import build_standalone as build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch.object(
+                    build, "__file__", str(root / "scripts/build_standalone.py")
+                ),
+                patch.object(build, "require_release_python"),
+                patch.object(sys, "argv", ["build_standalone.py"]),
+                patch.object(
+                    build, "build_package", side_effect=RuntimeError("failed")
+                ) as package,
+                self.assertRaisesRegex(RuntimeError, "failed"),
+            ):
+                build.main()
+            workspace = package.call_args.args[3]
+            self.assertEqual(workspace.parent, root.resolve() / "build")
+            self.assertFalse(workspace.exists())
+
+    def test_failed_dmg_creation_keeps_previous_installer(self):
+        from scripts import build_standalone as build
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "Demo.app"
+            app.mkdir()
+            output = root / "Demo.dmg"
+            output.write_bytes(b"previous")
+            with (
+                patch.object(build.os, "symlink"),
+                patch.object(build.subprocess, "run", side_effect=OSError("failed")),
+                self.assertRaisesRegex(OSError, "failed"),
+            ):
+                build.create_macos_dmg(app, output, "Demo")
+            self.assertEqual(output.read_bytes(), b"previous")
+            self.assertCountEqual(root.iterdir(), [app, output])
+
     def test_defender_search_rejects_relative_roots_and_directories(self):
         from scripts.scan_release_artifact import _find_defender
 
@@ -65,6 +179,8 @@ class StandaloneBuildTests(unittest.TestCase):
                 build.main()
                 verify.assert_called_once()
                 args = installer.run.call_args.args[0]
+                for option in ("--workpath", "--specpath"):
+                    self.assertFalse(Path(args[args.index(option) + 1]).parent.exists())
                 excluded = {
                     b for a, b in zip(args, args[1:]) if a == "--exclude-module"
                 }
