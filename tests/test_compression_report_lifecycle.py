@@ -291,6 +291,56 @@ class ReportLifecycleTest(unittest.TestCase):
             for path in (source, selected, other):
                 self.assertEqual(path.read_bytes(), path.name.encode())
 
+    def test_batch_preset_preserves_target_and_completed_reports_on_cancel_and_start(
+        self,
+    ):
+        window = MainWindow()
+        self.addCleanup(window.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            done, a, b, output = (
+                root / name for name in ("done.pdf", "a.pptx", "b.pptx", "out.pdf")
+            )
+            for path in (done, a, b, output):
+                path.touch()
+            window.target_input.setText("8")
+            window.archive_mode_select.setCurrentIndex(
+                window.archive_mode_select.findData("original")
+            )
+            window.set_files([done, a, b])
+            window.file_statuses[done] = "done"
+            window.output_paths[done] = output
+            report = Path(window._report_session.name) / "keep.report.json"
+            report.write_text("{}")
+            window.on_report_ready(output, report, done)
+            with (
+                patch.object(window, "show_dialog", return_value="preset"),
+                patch.object(
+                    window, "configured_video_library_root", return_value=None
+                ),
+                patch.object(
+                    window, "choose_archive_library", side_effect=[None, root]
+                ) as choose,
+                patch("pptx_video_compactor_gui.QThread.start") as start,
+            ):
+                window.start_job()
+                self.assertEqual(window.target_input.text(), "8")
+                self.assertEqual(window.file_statuses[done], "done")
+                self.assertTrue(report.is_file())
+                choose.assert_called_once()
+                start.assert_not_called()
+                window.start_job()
+                start.assert_called_once()
+                self.assertEqual(window.worker.input_paths, [a, b])
+                self.assertIsNone(window.worker.target_size_mb)
+                self.assertEqual(window.target_input.text(), "8")
+                self.assertEqual(window.output_paths[done], output)
+                self.assertEqual(window.report_for_output(output), report)
+                self.assertEqual(window.audit_sources[output], done)
+                window.on_finished([], [], cancelled=True)
+                window.start_job(selected_paths=[])
+                start.assert_called_once()
+
     def test_retry_only_submits_failed_files_and_preserves_other_rows(self):
         from pptx_quality_audit import AuditResult
 
@@ -303,20 +353,63 @@ class ReportLifecycleTest(unittest.TestCase):
             )
             for path in (source, other, output):
                 path.touch()
+            window.target_input.setText("8")
+            window.profile_select.setCurrentIndex(
+                window.profile_select.findData("balanced")
+            )
+            window.image_profile_select.setCurrentIndex(
+                window.image_profile_select.findData("lossless")
+            )
+            window.archive_mode_select.setCurrentIndex(
+                window.archive_mode_select.findData("original")
+            )
             window.set_files([source, other])
             window.file_statuses = {source: "done", other: "done"}
             window.output_paths[source] = output
             report = root / "report.json"
             report.write_text(json.dumps({"output_pptx": str(output)}))
             window.report_paths[output] = report
-            with patch.object(window, "start_job") as start:
-                window.recompress_incremental(
-                    {source: [AuditResult("video.mp4", 0.5, True, "success")]}
-                )
-            start.assert_called_once_with(selected_paths=[source])
+            failed = {
+                source: [
+                    AuditResult("video.mp4", 0.5, True, "success"),
+                    AuditResult("image.png", 0.5, False, "success"),
+                ]
+            }
+            with (
+                patch.object(
+                    window, "configured_video_library_root", return_value=None
+                ),
+                patch.object(
+                    window, "choose_archive_library", side_effect=[None, root, root]
+                ) as choose,
+                patch("pptx_video_compactor_gui.QThread.start") as start,
+            ):
+                window.recompress_incremental(failed)
+                choose.assert_called_once()
+                start.assert_not_called()
+                self.assertEqual(window.target_input.text(), "8")
+                self.assertEqual(window.profile_select.currentData(), "balanced")
+                self.assertEqual(window.image_profile_select.currentData(), "lossless")
+                window.recompress_incremental(failed)
+                start.assert_called_once()
+                self.assertEqual(window.worker.input_paths, [source])
+                self.assertEqual(window.worker.profile, "high")
+                self.assertEqual(window.worker.image_profile, "lossless")
+                self.assertIsNone(window.worker.target_size_mb)
+                self.assertEqual(set(window.worker.incremental_patch_map), {source})
+                window.on_file_started(source, 100)
+                window.on_finished([], [], cancelled=True, stopped_path=source)
+                self.assertEqual(window.file_statuses[source], "done")
+                self.assertEqual(window.output_paths[source], output)
+                self.assertEqual(window.pending_paths(), [])
+                window.start_job(selected_paths=[source])
+                self.assertIsNone(window.worker.incremental_patch_map)
+                self.assertEqual(window.worker.target_size_mb, 8)
+                self.assertEqual(window.worker.profile, "balanced")
+                window.on_finished([], [], cancelled=True)
             self.assertEqual(window.input_paths, [source, other])
             self.assertEqual(window.file_statuses[other], "done")
-            self.assertIsNone(window.incremental_patch_map)
+            self.assertFalse(window.incremental_retry_context)
 
     def test_audit_subset_keeps_unrelated_results_without_auto_retrying_them(self):
         from pptx_quality_audit import AuditResult
@@ -458,3 +551,12 @@ class ReportLifecycleTest(unittest.TestCase):
                 worker.run()
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0].status, "success")
+            self.assertFalse(worker.used_size_target)
+            report.write_text(
+                json.dumps({"output_pptx": str(current), "target_size_mb": 8})
+            )
+            targeted = QualityAuditWorker(
+                current, current, report, original_source=original
+            )
+            targeted.run()
+            self.assertTrue(targeted.used_size_target)

@@ -39,11 +39,14 @@ from pptx_tools.image_manager import ImageProject
 from pptx_tools.manager_i18n import tr
 from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
+    LibraryEmptyState,
     OperationWorker,
     connect_library_filter,
+    library_display_path,
     reset_library_filter,
 )
 from pptx_tools.preferences import toolkit_settings
+from pptx_tools.ui_widgets import ElidedLabel
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
@@ -491,7 +494,7 @@ class MainWindow(QMainWindow):
         project_bar.setObjectName("projectBar")
         project_layout = QHBoxLayout(project_bar)
         project_layout.setContentsMargins(12, 7, 8, 7)
-        self.project_path = QLabel(tr("尚未打开图片库"))
+        self.project_path = ElidedLabel(tr("尚未打开图片库"))
         self.project_path.setObjectName("projectPath")
         project_layout.addWidget(self.project_path, 1)
         self.new_project_button = QPushButton(tr("新建图片库"))
@@ -743,12 +746,10 @@ class MainWindow(QMainWindow):
         list_layout = QVBoxLayout(list_panel)
         list_layout.setContentsMargins(0, 0, 0, 0)
         list_layout.setSpacing(0)
-        self.library_empty = QLabel(
-            tr("先新建或打开一个图片库\n\n可导入图片、PPTX、DOCX 或数字版 PDF")
+        self.library_empty = LibraryEmptyState(
+            tr("先新建或打开一个图片库\n\n可导入图片、PPTX、DOCX 或数字版 PDF"),
+            self._clear_library_filters,
         )
-        self.library_empty.setObjectName("emptyState")
-        self.library_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.library_empty.setWordWrap(True)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(
             [
@@ -885,8 +886,9 @@ class MainWindow(QMainWindow):
         self._preview_cache.clear()
         toolkit_settings().setValue("image_manager/last_project", str(project.root))
         self.project_path.setText(
-            f"{tr('当前图片库：')}{project.data['name']}{tr(' · ')}{project.root}"
+            f"{tr('当前图片库：')}{project.data['name']} · {library_display_path(project.root)}"
         )
+        self.project_path.setToolTip(str(project.root))
         self.status_label.setText(
             tr("状态与日志 · 图片库已打开")
             + (tr("，已从最近有效备份恢复") if project.recovered_from_backup else "")
@@ -1081,12 +1083,17 @@ class MainWindow(QMainWindow):
                 source_types = sorted(
                     {str(item.get("source_type") or "") for item in asset["origins"]}
                 )
+                source_label = "/".join(
+                    tr("图片") if kind == "image" else kind.upper()
+                    for kind in source_types
+                )
                 searchable = " ".join(
                     (
                         str(asset.get("name") or ""),
                         str(asset.get("category") or ""),
                         str(asset.get("format") or ""),
                         " ".join(source_types),
+                        source_label,
                         str(asset.get("sha256") or ""),
                     )
                 ).casefold()
@@ -1102,7 +1109,7 @@ class MainWindow(QMainWindow):
                         f"{asset['width']}×{asset['height']}",
                         asset["format"],
                         format_user_file_size(asset["size_bytes"]),
-                        "/".join(source_types),
+                        source_label,
                         candidate_count,
                     ]
                 )
@@ -1123,6 +1130,11 @@ class MainWindow(QMainWindow):
             self.tree.setUpdatesEnabled(True)
         self._apply_library_filter()
         self.refresh_detail()
+
+    def _clear_library_filters(self) -> None:
+        reset_library_filter(self.library_filter_input, self.health_filter_combo)
+        self._filter_by_health("all")
+        self.library_filter_input.setFocus()
 
     def _apply_library_filter(self) -> None:
         if self.project is None:
@@ -1149,8 +1161,9 @@ class MainWindow(QMainWindow):
         if visible_assets == 0:
             self.library_empty.setText(
                 tr("没有匹配的图片资产")
-                if needle or self.health_filter != "all"
-                else tr("图片库还是空的\n\n选择图片或文档后即可预览并入库")
+                if self._filter_rows
+                else tr("图片库还是空的\n\n选择图片或文档后即可预览并入库"),
+                filtered=bool(self._filter_rows),
             )
 
     def selected_asset_id(self) -> str | None:

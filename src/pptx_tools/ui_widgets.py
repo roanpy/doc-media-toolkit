@@ -14,18 +14,79 @@ from PySide6.QtGui import (
     QPen,
 )
 from PySide6.QtWidgets import (
+    QDialog,
     QDoubleSpinBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
+    QVBoxLayout,
     QWidget,
 )
 
 from pptx_tools.appearance import semantic_color
 from pptx_tools.file_drop import accept_file_drop
-from pptx_tools.ui_theme import paint_empty_queue
+from pptx_tools.ui_theme import apply_shared_dialog_contract, paint_empty_queue
+
+
+class StyledDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        title: str,
+        message: str,
+        buttons: list[tuple[str, str, bool]] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        buttons = buttons or [("OK", "ok", True)]
+        # Closing the window must never imply consent, regardless of button order.
+        self.result_key = "cancel"
+        self.setModal(True)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(440)
+        self.setObjectName("styledDialog")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+
+        title_label = QLabel(title)
+        title_label.setTextFormat(Qt.PlainText)
+        title_label.setWordWrap(True)
+        title_label.setObjectName("dialogTitle")
+        layout.addWidget(title_label)
+
+        body_label = QLabel(message)
+        body_label.setTextFormat(Qt.PlainText)
+        body_label.setObjectName("dialogBody")
+        body_label.setWordWrap(True)
+        layout.addWidget(body_label)
+
+        button_row = QHBoxLayout()
+        button_row.setSpacing(8)
+        button_row.addStretch(1)
+        for label, key, primary in buttons:
+            button = QPushButton(label)
+            button.setObjectName("dialogPrimaryButton" if primary else "dialogButton")
+            button.setFixedHeight(max(40, button.sizeHint().height()))
+            button.setAutoDefault(False)
+            if key == "cancel" or len(buttons) == 1:
+                button.setDefault(True)
+                button.setFocus()
+            button.clicked.connect(
+                lambda _checked=False, value=key: self.accept_result(value)
+            )
+            button_row.addWidget(button)
+        layout.addLayout(button_row)
+
+        apply_shared_dialog_contract(self)
+
+    def accept_result(self, key: str) -> None:
+        self.result_key = key
+        self.accept()
 
 
 class FileListWidget(QListWidget):
@@ -100,6 +161,7 @@ class ElidedLabel(QLabel):
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setTextFormat(Qt.PlainText)
         self.full_text = text
         QLabel.setText(self, text)
 
@@ -115,13 +177,20 @@ class ElidedLabel(QLabel):
         self.update_elide()
 
     def update_elide(self) -> None:
-        width = max(20, self.width())
+        width = self.contentsRect().width()
+        if width <= 0 or not self.isVisible():
+            QLabel.setText(self, self.full_text)
+            return
         QLabel.setText(
             self,
             self.fontMetrics().elidedText(
                 self.full_text, Qt.TextElideMode.ElideMiddle, width
             ),
         )
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.update_elide()
 
 
 class CleanDoubleSpinBox(QDoubleSpinBox):

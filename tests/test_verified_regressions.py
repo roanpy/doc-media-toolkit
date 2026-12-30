@@ -1586,7 +1586,7 @@ class DesktopLifecycleTest(unittest.TestCase):
         window.tabs.setCurrentIndex(1)
         self.assertEqual(
             window.header_subtitle.text(),
-            "PPTX media compression with supporting document, image, and video inputs",
+            "Compress PPTX media, documents, images and videos",
         )
 
         help_dialog = HelpDialog("zh", 0, window)
@@ -2027,6 +2027,24 @@ class DesktopLifecycleTest(unittest.TestCase):
             "Select a file to show page thumbnails",
         )
         window.close()
+
+    def test_watermark_compact_queue_keeps_short_filename_and_size(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "产品演示.png"
+            Image.new("RGB", (32, 16)).save(path)
+            window = MainWindow()
+            self.addCleanup(window.close)
+            window.resize(960, 620)
+            window.show()
+            window.set_files([path])
+            QApplication.processEvents()
+            row = window.file_list.itemWidget(window.file_list.item(0))
+            name = row.findChild(QLabel, "fileName")
+            meta = row.findChild(QLabel, "fileMeta")
+            self.assertEqual(name.text(), path.name)
+            self.assertNotIn("…", meta.text())
+            self.assertIn("PNG", meta.toolTip())
+            self.assertIn(path.name, name.toolTip())
 
     def test_compression_page_prioritizes_settings_over_queue_width(self) -> None:
         with patch("pptx_video_compactor_gui.detect_language", return_value="zh"):
@@ -2488,11 +2506,12 @@ class DesktopLifecycleTest(unittest.TestCase):
                 window.category_input.sizePolicy().horizontalPolicy(),
                 QSizePolicy.Policy.Expanding,
             )
+            window.show()
+            QApplication.processEvents()
+            # Test the visible contract, not the index of a particular layout item.
             self.assertEqual(
-                window.library_empty.parentWidget()
-                .layout()
-                .indexOf(window.library_empty),
-                1,
+                window.library_empty.geometry(),
+                window.library_panel.layout().contentsRect(),
             )
             self.assertTrue(window.library_actions.isHidden())
             self.assertEqual(
@@ -2586,6 +2605,8 @@ class DesktopLifecycleTest(unittest.TestCase):
             self.assertIn(str(project_root.resolve()), window.project_label.toolTip())
             self.assertEqual(window.open_project_button.text(), "切换 / 打开视频库")
             self.assertEqual(window.project_menu_button.text(), "更多")
+            self.assertTrue(window.new_project_button.isVisibleTo(window))
+            self.assertTrue(window.library_empty.reset_button.isHidden())
             window.close()
 
     def test_ai_video_merge_uses_the_suggested_primary_family(self) -> None:
@@ -2782,6 +2803,67 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(_format_duration(717.397), "11:57")
         self.assertEqual(_format_duration(3661), "1:01:01")
 
+    def test_embedded_video_details_can_close_and_reopen_on_the_same_row(self) -> None:
+        shell = ToolboxMainWindow()
+        self.addCleanup(shell.close)
+        shell.tabs.setCurrentIndex(2)
+        shell.resize(960, 620)
+        shell.show()
+        shell.activateWindow()
+        window = shell.embedded_tools[2].window
+        tree = window.video_tree
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("pptx_tools.video_manager_gui._set_video_thumbnail") as thumbnail,
+        ):
+            window.project = VideoProject.create(Path(tmp) / "demo")
+            window.project.families().append(
+                {
+                    "id": "f1",
+                    "name": "Demo",
+                    "source_variant_id": "v1",
+                    "variants": [
+                        {
+                            "id": "v1",
+                            "label": "source",
+                            "sha256": "a" * 64,
+                            "path": "media/demo.mp4",
+                            "size_bytes": 1024,
+                            "width": 1280,
+                            "height": 720,
+                            "duration_sec": 10.0,
+                        }
+                    ],
+                }
+            )
+            window.refresh_views()
+            QApplication.processEvents()
+            item = tree.topLevelItem(0)
+            tree.setFocus()
+            tree.setCurrentItem(item)
+            QApplication.processEvents()
+            self.assertTrue(window.detail_drawer.isVisible())
+            QTest.keyClick(tree, Qt.Key.Key_Escape)
+            self.assertTrue(window.detail_drawer.isHidden())
+            self.assertIs(tree.currentItem(), item)
+            self.assertTrue(tree.hasFocus())
+            thumbnail.reset_mock()
+            for _ in range(2):
+                QApplication.processEvents()
+                QTest.mouseClick(
+                    tree.viewport(),
+                    Qt.LeftButton,
+                    pos=tree.visualItemRect(item).center(),
+                )
+                self.assertTrue(window.detail_drawer.isVisible())
+            thumbnail.assert_called_once()
+            window.detail_play_button.setFocus()
+            QTest.keyClick(window.detail_play_button, Qt.Key.Key_Escape)
+            self.assertTrue(window.detail_drawer.isHidden())
+            self.assertTrue(tree.hasFocus())
+            QTest.keyClick(tree, Qt.Key.Key_Return)
+            self.assertTrue(window.detail_drawer.isVisible())
+
     def test_video_library_preview_plays_in_detail_drawer(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source.mp4"
@@ -2882,6 +2964,13 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertFalse(window.library_empty.isHidden())
         self.assertIn("没有符合当前条件", window.library_empty.text())
         self.assertIn("显示 0/2", window.library_stats_label.text())
+        self.assertFalse(window.library_empty.reset_button.isHidden())
+        window.library_empty.reset_button.click()
+        self.assertEqual(window.library_filter_input.text(), "")
+        self.assertEqual(window.attention_filter_combo.currentData(), "all")
+        self.assertFalse(other.isHidden())
+        self.assertFalse(window.video_tree.isHidden())
+        window.library_filter_input.setText("没有这个视频")
         window.library_filter_input.clear()
         window.attention_filter_combo.setCurrentIndex(
             window.attention_filter_combo.findData("all")
@@ -3002,11 +3091,34 @@ class DesktopLifecycleTest(unittest.TestCase):
             )
             window.show()
             QApplication.processEvents()
-            window._position_detail_drawer()
+            for width, height in ((960, 620), (1440, 900)):
+                window.resize(width, height)
+                QApplication.processEvents()
+                self.assertFalse(
+                    window.video_tree.geometry().intersects(
+                        window.detail_drawer.geometry()
+                    )
+                )
+                self.assertTrue(window.detail_play_button.isVisible())
+                self.assertGreaterEqual(
+                    window._detail_actions.geometry().width(),
+                    window._detail_actions.sizeHint().width(),
+                )
+                self.assertTrue(
+                    window.detail_drawer.rect().contains(
+                        window.detail_play_button.mapTo(
+                            window.detail_drawer,
+                            window.detail_play_button.rect().center(),
+                        )
+                    )
+                )
             self.assertGreaterEqual(window.detail_preview.height(), 160)
             self.assertEqual(
                 window.detail_media_stack.height(), window.detail_preview.height()
             )
+            window.library_version_label.setText("Versions: 2")
+            window.update_responsive_layout(960)
+            self.assertEqual(window.library_version_label.text(), "Versions: 2")
             window.detail_preview.set_source_pixmap(QPixmap(16, 9))
             with patch(
                 "pptx_tools.video_manager_gui.QDialog.exec", return_value=0
@@ -3481,6 +3593,38 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertIn("时长不一致", info.call_args.args[2])
         window.close()
 
+    def test_confirmation_requires_an_explicit_choice(self) -> None:
+        parent = QWidget()
+        self.addCleanup(parent.close)
+        for key in ("overwrite", "forced", "preset"):
+            for action in ("close", "escape", "enter", "confirm"):
+                with self.subTest(key=key, action=action):
+                    dialog = CompressionStyledDialog(
+                        parent,
+                        "Confirm",
+                        "<b>sample</b>",
+                        [("Proceed", key, True), ("Cancel", "cancel", False)],
+                    )
+                    dialog.show()
+                    QApplication.processEvents()
+                    if action == "close":
+                        dialog.close()
+                    elif action == "confirm":
+                        dialog.findChild(QPushButton, "dialogPrimaryButton").click()
+                    else:
+                        QTest.keyClick(
+                            dialog,
+                            Qt.Key_Escape if action == "escape" else Qt.Key_Return,
+                        )
+                    self.assertFalse(dialog.isVisible())
+                    self.assertEqual(
+                        dialog.result_key, key if action == "confirm" else "cancel"
+                    )
+                    self.assertEqual(
+                        dialog.findChild(QLabel, "dialogBody").textFormat(),
+                        Qt.PlainText,
+                    )
+
     def test_shared_message_dialogs_use_the_canonical_type_scale(self) -> None:
         parent = VideoLibraryMainWindow()
         watermark = WatermarkStyledDialog(parent, "提示", "正文说明")
@@ -3491,6 +3635,9 @@ class DesktopLifecycleTest(unittest.TestCase):
             [("继续", "continue", True), ("取消", "cancel", False)],
         )
         for dialog in (watermark, compression):
+            primary = dialog.findChild(QPushButton, "dialogPrimaryButton")
+            primary.ensurePolished()
+            self.assertEqual(primary.palette().buttonText().color().name(), "#ffffff")
             self.assertEqual(dialog.minimumWidth(), 440)
             self.assertIn("font-size: 16px", dialog.styleSheet())
             self.assertIn("font-size: 11px", dialog.styleSheet())
@@ -3914,6 +4061,11 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
             window = self._new_window()
             try:
                 window.set_files([doc])
+                self.assertEqual(
+                    window.target_input.placeholderText(),
+                    window.text["target_required"],
+                )
+                self.assertIn("MB", window.target_input.accessibleName())
                 window.target_input.clear()
                 with patch.object(window, "show_dialog") as dialog:
                     window.start_job()
@@ -3925,6 +4077,52 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
                 self.assertIsNone(window.worker)
             finally:
                 window.close()
+
+    def test_cancel_optional_target_keeps_queue_and_does_not_start(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            paths = [Path(temp_dir).resolve() / name for name in ("a.pptx", "b.pptx")]
+            for path in paths:
+                path.touch()
+            window = self._new_window()
+            self.addCleanup(window.close)
+            window.set_files(paths)
+            window.target_input.setText("5")
+            with (
+                patch.object(window, "show_dialog", return_value="cancel") as dialog,
+                patch("pptx_video_compactor_gui.QThread.start") as start,
+            ):
+                window.start_job()
+            self.assertIn("cancel", [b[1] for b in dialog.call_args.args[2]])
+            start.assert_not_called()
+            self.assertEqual(window.target_input.text(), "5")
+            self.assertEqual(window.pending_paths(), paths)
+
+    def test_mixed_document_batch_preserves_target_and_offers_no_preset(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            paths = [Path(temp_dir).resolve() / name for name in ("a.pdf", "b.pptx")]
+            for path in paths:
+                path.touch()
+            window = self._new_window()
+            self.addCleanup(window.close)
+            window.set_files(paths)
+            window.target_input.setText("5")
+            with patch.object(window, "show_dialog", return_value="cancel") as dialog:
+                window.start_job()
+            self.assertEqual(
+                [b[1] for b in dialog.call_args.args[2]], ["cancel", "continue"]
+            )
+            self.assertEqual(window.target_input.text(), "5")
+            self.assertIsNone(window.worker)
+            for invalid in ("nan", "inf", "1e999"):
+                window.target_input.setText(invalid)
+                with self.assertRaises(ValueError):
+                    window.current_target_size()
+            window.target_input.clear()
+            window.file_statuses[paths[0]] = "done"
+            window.refresh_file_list()
+            self.assertEqual(
+                window.target_input.placeholderText(), window.text["target_placeholder"]
+            )
 
     def test_start_job_rejects_none_image_profile_for_documents(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -4242,6 +4440,13 @@ class DocumentFormatCompressionGuiTest(unittest.TestCase):
                 self.assertIs(window.tree.topLevelItem(0), row)
                 window._filter_by_health("duplicate_origins")
                 self.assertTrue(window.tree.isHidden())
+                window.library_filter_input.setText("no match")
+                window.library_empty.reset_button.click()
+                self.assertEqual(window.library_filter_input.text(), "")
+                self.assertEqual(window.health_filter_combo.currentData(), "all")
+                self.assertFalse(window.tree.isHidden())
+                self.assertIsNone(window.tree.currentItem())
+                self.assertIs(window.tree.topLevelItem(0), row)
                 window._filter_by_health("all")
                 snap.assert_not_called()
             window.library_filter_input.setText("no match")

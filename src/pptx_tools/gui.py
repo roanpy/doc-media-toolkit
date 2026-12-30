@@ -155,11 +155,11 @@ STRINGS = {
         "video_tab": "Compression",
         "video_eyebrow": "DOC MEDIA TOOLKIT",
         "video_title": "Media Compression",
-        "video_subtitle": "PPTX media compression with supporting document, image, and video inputs",
+        "video_subtitle": "Compress PPTX media, documents, images and videos",
         "manager_tab": "Video Library",
         "manager_eyebrow": "DOC MEDIA TOOLKIT",
         "manager_title": "PPTX Video Library",
-        "manager_subtitle": "Archive one source per video and upgrade compact PPTX files by exact hash",
+        "manager_subtitle": "Archive videos and restore them to PPTX by hash",
         "image_manager_tab": "Image Library",
         "image_manager_eyebrow": "DOC MEDIA TOOLKIT",
         "image_manager_title": "Document Image Library",
@@ -1097,8 +1097,8 @@ class SettingsDialog(QDialog):
         appearance_box = QFrame()
         appearance_box.setObjectName("settingsSection")
         appearance_form = QFormLayout(appearance_box)
-        appearance_form.setContentsMargins(14, 12, 14, 12)
-        appearance_form.setSpacing(10)
+        appearance_form.setContentsMargins(12, 12, 12, 12)
+        appearance_form.setVerticalSpacing(10)
         appearance_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
@@ -1207,7 +1207,6 @@ class SettingsDialog(QDialog):
         ai_form.addRow(
             "验证状态" if language == "zh" else "Validation", self.capability_label
         )
-        root.addWidget(ai_box)
 
         library_box = QFrame()
         library_box.setObjectName("settingsSection")
@@ -1250,15 +1249,32 @@ class SettingsDialog(QDialog):
             lambda: self._choose_library(self.image_library_input)
         )
         image_library_layout.addWidget(image_browse)
-        library_form.addRow(
-            "默认视频库" if language == "zh" else "Default video library",
-            video_library_row,
-        )
-        library_form.addRow(
-            "默认图片库" if language == "zh" else "Default image library",
-            image_library_row,
-        )
+        for label, field, row in (
+            (
+                "默认视频库" if language == "zh" else "Default video library",
+                self.video_library_input,
+                video_library_row,
+            ),
+            (
+                "默认图片库" if language == "zh" else "Default image library",
+                self.image_library_input,
+                image_library_row,
+            ),
+        ):
+            field.setAccessibleName(label)
+            library_form.addRow(label, row)
         root.addWidget(library_box)
+        root.addWidget(ai_box)
+        # Align fields across sections using the actual translated labels.
+        labels = [
+            item.widget()
+            for form in (appearance_form, library_form, ai_form)
+            for row in range(form.rowCount())
+            if (item := form.itemAt(row, QFormLayout.ItemRole.LabelRole)) is not None
+        ]
+        label_width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(label_width)
 
         hint = QLabel(
             "API Key 不写入磁盘。AI 只生成整理、合并和主资源建议，应用前仍需人工确认。"

@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QComboBox,
-    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFileIconProvider,
@@ -69,7 +68,6 @@ from pptx_tools.language import detect_language as detect_system_language
 from pptx_tools.file_drop import accept_file_drop
 from pptx_tools.ui_theme import (
     CleanComboBox,
-    SHARED_DIALOG_QSS,
     SHARED_MAIN_QSS,
     configure_ui_font,
     format_user_file_size,
@@ -78,6 +76,7 @@ from pptx_tools.ui_theme import (
 from pptx_tools.ui_widgets import (
     ElidedLabel,
     FileListWidget as _SharedFileListWidget,
+    StyledDialog,
 )
 from pptx_video_compactor import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
@@ -589,7 +588,7 @@ STRINGS = {
         "job_failed": "Failed: {name}: {message}",
         "job_stopped": "Job stopped. Unfinished files remain pending.",
         "done_summary": "Exported {success}/{total} file(s) successfully.",
-        "queue_summary": "{count} file(s)",
+        "queue_summary": "{count} files",
         "queue_summary_empty": "No files selected",
         "queue_summary_mixed_fixed_pdf": "{count} file(s) · includes DOCX/PDF fixed to PDF",
         "queue_summary_mixed_fixed_output": "{count} file(s) · each type uses its supported output",
@@ -990,102 +989,6 @@ class PreviewCanvas(QLabel):
                 )
                 painter.restore()
         painter.restore()
-
-
-class StyledDialog(QDialog):
-    def __init__(self, parent: QWidget, title: str, message: str) -> None:
-        super().__init__(parent)
-        self.setModal(True)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(440)
-        self.setObjectName("styledDialog")
-
-        # Start invisible to hide macOS window cascading jump
-        self.setWindowOpacity(0.0)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-
-        title_label = QLabel(title)
-        title_label.setObjectName("dialogTitle")
-        layout.addWidget(title_label)
-
-        body_label = QLabel(message)
-        body_label.setObjectName("dialogBody")
-        body_label.setWordWrap(True)
-        layout.addWidget(body_label)
-
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
-        button = QPushButton("OK")
-        button.setObjectName("dialogPrimaryButton")
-        button.setFixedHeight(40)
-        button.clicked.connect(self.accept)
-        button_row.addWidget(button)
-        layout.addLayout(button_row)
-
-        apply_sheet(
-            self,
-            """
-            QDialog#styledDialog { background: #0b1017; }
-            QLabel#dialogTitle { color: #f8fafc; font-size: 16px; font-weight: 600; }
-            QLabel#dialogBody { color: #cbd5e1; font-size: 11px; line-height: 1.35; }
-            QPushButton {
-                background: #f97316;
-                color: #ffffff;
-                border: 1px solid #fb923c;
-                border-radius: 10px;
-                padding: 6px 14px;
-                min-width: 90px;
-                font-size: 11px;
-                font-weight: 600;
-            }
-            QPushButton:hover { background: #ea580c; }
-            """
-            + SHARED_DIALOG_QSS,
-        )
-
-        # We use QTimer in showEvent instead of __init__ to beat macOS window cascading.
-
-    def showEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().showEvent(event)
-        from PySide6.QtCore import QTimer
-
-        QTimer.singleShot(0, self._force_center)
-        QTimer.singleShot(16, self._force_center)
-
-    def _force_center(self) -> None:
-        self.adjustSize()
-        parent = self.parentWidget()
-        anchor = None
-        if parent is not None and parent.isVisible():
-            anchor = (
-                parent.window()
-                if parent.window() and parent.window().isVisible()
-                else parent
-            )
-        elif QApplication.activeWindow() is not None:
-            anchor = QApplication.activeWindow()
-
-        if anchor is not None:
-            if anchor.isWindow():
-                parent_rect = anchor.frameGeometry()
-            else:
-                parent_rect = QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size())
-        else:
-            screen = self.screen() or QApplication.primaryScreen()
-            if screen is None:
-                self.setWindowOpacity(1.0)
-                return
-            parent_rect = screen.availableGeometry()
-
-        target_x = parent_rect.x() + (parent_rect.width() - self.width()) // 2
-        target_y = parent_rect.y() + (parent_rect.height() - self.height()) // 2
-        self.move(target_x, target_y)
-
-        # Make visible after moving to center
-        self.setWindowOpacity(1.0)
 
 
 class ExportWorker(QObject):
@@ -1791,6 +1694,7 @@ class MainWindow(QMainWindow):
         opacity_label.setObjectName("fieldLabel")
         opacity_label.setContentsMargins(8, 0, 0, 0)
         self.opacity_input = QDoubleSpinBox()
+        opacity_label.setBuddy(self.opacity_input)
         self.opacity_input.setRange(0.05, 0.60)
         self.opacity_input.setSingleStep(0.01)
         self.opacity_input.setDecimals(2)
@@ -1807,6 +1711,7 @@ class MainWindow(QMainWindow):
         text_label.setObjectName("fieldLabel")
         text_label.setContentsMargins(8, 0, 0, 0)
         self.watermark_text_input = QLineEdit()
+        text_label.setBuddy(self.watermark_text_input)
         self.watermark_text_input.setPlaceholderText(
             self.text["watermark_text_placeholder"]
         )
@@ -1854,6 +1759,7 @@ class MainWindow(QMainWindow):
         image_width_label.setObjectName("fieldLabel")
         image_width_label.setContentsMargins(8, 0, 0, 0)
         self.image_width_input = QSpinBox()
+        image_width_label.setBuddy(self.image_width_input)
         self.image_width_input.setRange(24, 800)
         self.image_width_input.setSingleStep(10)
         self.image_width_input.setValue(180)
@@ -1871,6 +1777,7 @@ class MainWindow(QMainWindow):
         font_size_label.setObjectName("fieldLabel")
         font_size_label.setContentsMargins(8, 0, 0, 0)
         self.font_size_input = QSpinBox()
+        font_size_label.setBuddy(self.font_size_input)
         self.font_size_input.setRange(12, 96)
         self.font_size_input.setValue(34)
         self.font_size_input.setMinimumHeight(30)
@@ -1885,6 +1792,7 @@ class MainWindow(QMainWindow):
         spacing_label.setObjectName("fieldLabel")
         spacing_label.setContentsMargins(8, 0, 0, 0)
         self.spacing_input = QSpinBox()
+        spacing_label.setBuddy(self.spacing_input)
         self.spacing_input.setRange(120, 720)
         self.spacing_input.setSingleStep(20)
         self.spacing_input.setValue(360)
@@ -1900,6 +1808,7 @@ class MainWindow(QMainWindow):
         angle_label.setObjectName("fieldLabel")
         angle_label.setContentsMargins(8, 0, 0, 0)
         self.angle_input = QSpinBox()
+        angle_label.setBuddy(self.angle_input)
         self.angle_input.setRange(0, 359)
         self.angle_input.setValue(315)
         self.angle_input.setMinimumHeight(30)
@@ -2848,7 +2757,7 @@ class MainWindow(QMainWindow):
                 outline: 0;
             }
             QListWidget#fileList::item {
-                padding: 6px;
+                padding: 4px 0;
                 border-radius: 6px;
             }
             QListWidget#fileList::item:selected {
@@ -2902,27 +2811,20 @@ class MainWindow(QMainWindow):
                 color: #94a3b8;
             }
             QLabel#fileState {
-                color: #94a3b8;
-                font-size: 12px;
-                font-weight: 700;
-                border: 1px solid #475569;
-                border-radius: 6px;
-                padding: 2px 5px;
-            }
-            QLabel#fileState[state="queued"], QLabel#fileState[state="pending"] {
-                color: #94a3b8;
+                color: @textMuted;
+                font-size: 11px;
+                font-weight: 500;
+                border: none;
+                padding: 0;
             }
             QLabel#fileState[state="running"], QLabel#fileState[state="stopped"] {
-                color: #fb923c;
-                border-color: #c2410c;
+                color: @warning;
             }
             QLabel#fileState[state="done"] {
-                color: #4ade80;
-                border-color: #15803d;
+                color: @success;
             }
             QLabel#fileState[state="failed"] {
-                color: #f87171;
-                border-color: #b91c1c;
+                color: @danger;
             }
             QLabel#selectionSummary {
                 color: #94a3b8;
@@ -3151,10 +3053,9 @@ class MainWindow(QMainWindow):
 
     def show_dialog(self, title: str, message: str) -> None:
         dialog_parent = QApplication.activeWindow() or self
-        dialog = StyledDialog(dialog_parent, title, message)
-        ok_button = dialog.findChild(QPushButton)
-        if ok_button is not None:
-            ok_button.setText(self.text["ok_button"])
+        dialog = StyledDialog(
+            dialog_parent, title, message, [(self.text["ok_button"], "ok", True)]
+        )
         dialog.exec()
 
     def show_help(self) -> None:
@@ -3636,13 +3537,17 @@ class MainWindow(QMainWindow):
                 self.queue_count_label.setToolTip(self.text["status_ready"])
                 self.sync_run_button_state()
             return
-        summary_key = "queue_summary"
+        count_label = (
+            "1 file"
+            if self.language == "en" and count == 1
+            else self.text["queue_summary"].format(count=count)
+        )
+        summary = count_label
         if self.queue_uses_fixed_media_outputs():
-            summary_key = "queue_summary_mixed_fixed_output"
+            summary = self.text["queue_summary_mixed_fixed_output"].format(count=count)
         elif self.queue_uses_fixed_pdf_outputs():
-            summary_key = "queue_summary_mixed_fixed_pdf"
-        summary = self.text[summary_key].format(count=count)
-        self.queue_count_label.setText(self.text["queue_summary"].format(count=count))
+            summary = self.text["queue_summary_mixed_fixed_pdf"].format(count=count)
+        self.queue_count_label.setText(count_label)
         self.queue_count_label.setToolTip(summary)
         if self.is_running:
             return
@@ -4700,8 +4605,8 @@ class MainWindow(QMainWindow):
             )
             row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(8, 4, 8, 4)
-            row_layout.setSpacing(8)
+            row_layout.setContentsMargins(4, 4, 8, 4)
+            row_layout.setSpacing(4)
 
             type_toggle = QPushButton()
             type_toggle.setObjectName("fileTypeToggle")
@@ -4734,28 +4639,27 @@ class MainWindow(QMainWindow):
             name_label.setObjectName("fileName")
             name_label.setToolTip(str(path))
             meta = path.stat().st_size if path.exists() else 0
-            meta_label = ElidedLabel(
-                f"{format_file_size(meta)} · {source_tag} → {export_tag}"
+            size_text = format_file_size(meta)
+            destination = settings.effective_output_format_for_path(path).upper()
+            summary = (
+                size_text
+                if source_tag == destination
+                else f"{size_text} → {destination}"
             )
+            meta_label = ElidedLabel(summary)
             meta_label.setObjectName("fileMeta")
-            meta_label.setToolTip(
-                f"{format_file_size(meta)} · {source_tag} → {export_tag}"
-            )
+            meta_label.setToolTip(f"{size_text} · {source_tag} → {export_tag}")
             text_col.addWidget(name_label)
-            text_col.addWidget(meta_label)
-
-            status_widget = QWidget(row)
-            status_widget.setFixedWidth(52 if self.language == "zh" else 66)
-            status_col = QVBoxLayout(status_widget)
-            status_col.setContentsMargins(0, 0, 0, 0)
-            status_col.setSpacing(2)
-            status_col.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            details = QHBoxLayout()
+            details.setSpacing(6)
+            details.addWidget(meta_label, 1)
             output_name = self.file_outputs.get(path)
             state_label = QLabel(self.state_label(state))
             state_label.setObjectName("fileState")
             state_label.setProperty("state", state)
-            state_label.setAlignment(Qt.AlignRight)
-            status_col.addWidget(state_label)
+            state_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            details.addWidget(state_label)
+            text_col.addLayout(details)
             row.setToolTip(
                 f"{path}\n"
                 f"{self.text['output_path_label']}: "
@@ -4764,7 +4668,6 @@ class MainWindow(QMainWindow):
 
             row_layout.addWidget(type_toggle, 0, Qt.AlignVCenter)
             row_layout.addWidget(text_widget, 1)
-            row_layout.addWidget(status_widget, 0)
             self.file_list.addItem(item)
             self.file_list.setItemWidget(item, row)
             if path in selected_paths:
