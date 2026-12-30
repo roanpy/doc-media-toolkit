@@ -2803,6 +2803,67 @@ class DesktopLifecycleTest(unittest.TestCase):
         self.assertEqual(_format_duration(717.397), "11:57")
         self.assertEqual(_format_duration(3661), "1:01:01")
 
+    def test_embedded_video_details_can_close_and_reopen_on_the_same_row(self) -> None:
+        shell = ToolboxMainWindow()
+        self.addCleanup(shell.close)
+        shell.tabs.setCurrentIndex(2)
+        shell.resize(960, 620)
+        shell.show()
+        shell.activateWindow()
+        window = shell.embedded_tools[2].window
+        tree = window.video_tree
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("pptx_tools.video_manager_gui._set_video_thumbnail") as thumbnail,
+        ):
+            window.project = VideoProject.create(Path(tmp) / "demo")
+            window.project.families().append(
+                {
+                    "id": "f1",
+                    "name": "Demo",
+                    "source_variant_id": "v1",
+                    "variants": [
+                        {
+                            "id": "v1",
+                            "label": "source",
+                            "sha256": "a" * 64,
+                            "path": "media/demo.mp4",
+                            "size_bytes": 1024,
+                            "width": 1280,
+                            "height": 720,
+                            "duration_sec": 10.0,
+                        }
+                    ],
+                }
+            )
+            window.refresh_views()
+            QApplication.processEvents()
+            item = tree.topLevelItem(0)
+            tree.setFocus()
+            tree.setCurrentItem(item)
+            QApplication.processEvents()
+            self.assertTrue(window.detail_drawer.isVisible())
+            QTest.keyClick(tree, Qt.Key.Key_Escape)
+            self.assertTrue(window.detail_drawer.isHidden())
+            self.assertIs(tree.currentItem(), item)
+            self.assertTrue(tree.hasFocus())
+            thumbnail.reset_mock()
+            for _ in range(2):
+                QApplication.processEvents()
+                QTest.mouseClick(
+                    tree.viewport(),
+                    Qt.LeftButton,
+                    pos=tree.visualItemRect(item).center(),
+                )
+                self.assertTrue(window.detail_drawer.isVisible())
+            thumbnail.assert_called_once()
+            window.detail_play_button.setFocus()
+            QTest.keyClick(window.detail_play_button, Qt.Key.Key_Escape)
+            self.assertTrue(window.detail_drawer.isHidden())
+            self.assertTrue(tree.hasFocus())
+            QTest.keyClick(tree, Qt.Key.Key_Return)
+            self.assertTrue(window.detail_drawer.isVisible())
+
     def test_video_library_preview_plays_in_detail_drawer(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source.mp4"

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Keep batch presets and quality retries local to the current job. Cancelling a library picker preserves the target size, completed files and assessment reports.
+- Close video details with Escape and reopen the selected row with a click or Enter without restarting an active preview.
 - Require an explicit choice before replacing a PPTX, generating a forced copy or changing batch targets. Closing the confirmation now cancels without modifying the queue.
 - Show the target size in MB and keep document batches from offering an invalid blank target. Keep watermark queue filenames legible and add one-click filter reset to both libraries.
 - Give video details their own space beside the scrollable list. Fit controls to translated labels and available height without reading counts back from button captions.

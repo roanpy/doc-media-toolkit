@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -275,7 +276,9 @@ STRINGS = {
         "document_image_profile_none_title": "图片预设不适用",
         "document_image_profile_none_body": "DOCX/PDF/XLSX 压缩仅处理嵌入图片，图片预设不能设为“不压缩”。",
         "batch_size_title": "批量目标大小",
-        "batch_size_body": "已选择多个文件。建议留空目标大小，按预设为每个文件分别压缩。\n\n仍然使用同一个目标大小继续吗？",
+        "batch_size_body": "本批按预设压缩，还是每个文件都以 {size:g} MB 为目标？按预设不会清空已填的目标大小。",
+        "archive_cancelled": "已取消选择视频库，未开始压缩。",
+        "image_archive_cancelled": "已取消选择图片库，未开始压缩。",
         "target_too_large": "目标大小不小于源文件，已跳过。",
         "done_title": "压缩完成",
         "done_label": "完成",
@@ -306,14 +309,14 @@ STRINGS = {
             "7. 开始后按钮会变为停止；停止后再次开始会继续未完成文件。\n"
             "8. 默认优先使用 GPU 编码视频；不可用或失败时自动切回 CPU。只压图片时不需要 FFmpeg。\n"
             "9. 双击完成、跳过、失败或已停止条目，可切回待处理。\n"
-            "10. 过程视频默认在临时目录，成功或停止会清理；普通错误才会在源文件旁保留诊断目录。"
+            "10. 选择“本批按预设”不会清空目标大小。提档只重试未达标的素材，不更改下次压缩的预设。"
         ),
         "optimize_prompt_restore": "已提至高保真后仍有 {count} 个素材低于阈值；没有更高的压缩档位，将保留当前压缩结果。",
         "optimize_terminal_original": "有 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。建议降低 SSIM 阈值，或替换源素材。",
         "optimize_terminal_mixed": "其中 {count} 个素材在高保真压缩后仍低于阈值，已保留压缩结果并停止提档。",
         "ok_button": "知道了",
-        "continue_button": "继续",
-        "preset_button": "留空按预设",
+        "continue_button": "按目标压缩",
+        "preset_button": "本批按预设",
     },
     "en": {
         "window_title": "Document & Media Dynamic Compression",
@@ -441,7 +444,9 @@ STRINGS = {
         "document_image_profile_none_title": "Image preset not applicable",
         "document_image_profile_none_body": "DOCX/PDF/XLSX compression only re-encodes embedded images; the image preset cannot be Off.",
         "batch_size_title": "Batch Target Size",
-        "batch_size_body": "Multiple files are selected. Leaving target size blank is recommended so each file uses the selected preset.\n\nContinue with one shared target size anyway?",
+        "batch_size_body": "Use presets for this batch or target {size:g} MB per file? Using presets keeps your target size for later.",
+        "archive_cancelled": "Video library selection cancelled. Compression did not start.",
+        "image_archive_cancelled": "Image library selection cancelled. Compression did not start.",
         "target_too_large": "Target size is not smaller than source; skipped.",
         "done_title": "Compression Complete",
         "done_label": "Complete",
@@ -471,14 +476,15 @@ STRINGS = {
             "6. Auto audit & optimize audits after compression, then optimizes and re-audits PPTX files below the threshold. Standalone media is audited only.\n"
             "7. GPU video encoding is preferred by default and falls back to CPU. Image-only runs do not require FFmpeg.\n"
             "8. Compress changes to Stop while running; starting again continues unfinished files.\n"
-            "9. Double-click a done, skipped, failed, or stopped item to mark it pending."
+            "9. Double-click a done, skipped, failed, or stopped item to mark it pending.\n"
+            "10. Choosing “Use presets” keeps the target size for later. Quality retries only process assets below the threshold and leave your presets unchanged."
         ),
         "optimize_prompt_restore": "{count} asset(s) are still below the threshold after the High preset. There is no higher compressed preset, so the current result will be kept.",
         "optimize_terminal_original": "{count} asset(s) are still below the threshold at the High preset. The compressed result was kept; lower the SSIM threshold or replace the source media.",
         "optimize_terminal_mixed": "{count} asset(s) are still below the threshold at the High preset. The compressed results were kept and will not be retried automatically.",
         "ok_button": "OK",
-        "continue_button": "Continue",
-        "preset_button": "Use preset",
+        "continue_button": "Use target",
+        "preset_button": "Use presets",
     },
 }
 
@@ -568,6 +574,13 @@ class FileListWidget(_SharedFileListWidget):
             can_drop=can_drop,
             allowed_suffixes=SUPPORTED_COMPACTOR_INPUT_EXTENSIONS,
         )
+
+
+@dataclass(frozen=True)
+class IncrementalRetry:
+    video_profile: str
+    image_profile: str
+    patches: dict[Path, dict[str, object]]
 
 
 class CompressionWorker(QObject):
@@ -934,7 +947,7 @@ class MainWindow(QMainWindow):
         self.last_settings_signature: (
             tuple[float | None, str, str, bool, bool] | None
         ) = None
-        self._suppress_settings_reset = False
+        self.incremental_retry_context: dict[Path, tuple[str, str]] = {}
 
         central = QWidget()
         central.setObjectName("central")
@@ -2536,8 +2549,6 @@ class MainWindow(QMainWindow):
         self.on_target_changed()
 
     def reset_statuses_for_settings_change(self) -> None:
-        if self._suppress_settings_reset:
-            return
         if self.is_running or not self.input_paths:
             return
         signature = self.current_settings_signature()
@@ -3128,19 +3139,11 @@ class MainWindow(QMainWindow):
         self.recompress_incremental(targets)
 
     def recompress_incremental(self, failed_audits: dict) -> None:
-        from pathlib import Path
-
         current_video_profile = self.profile_select.currentData()
         current_image_profile = self.image_profile_select.currentData()
 
         def optimize_profile(prof: str) -> str:
-            if prof == "none":
-                return "none"
-            if prof == "high":
-                return "high"
-            if prof in {"balanced", "aggressive"}:
-                return "high"
-            return "none"
+            return "high" if prof in {"balanced", "aggressive"} else prof
 
         all_failed = []
         for assets in failed_audits.values():
@@ -3160,8 +3163,6 @@ class MainWindow(QMainWindow):
         )
 
         incremental_patch_map: dict[Path, dict[str, object]] = {}
-        incremental_retry_context: dict[Path, dict[str, object]] = {}
-        retry_paths: list[Path] = []
 
         for raw_input_pptx, failed_assets in failed_audits.items():
             source_key = Path(raw_input_pptx)
@@ -3203,59 +3204,25 @@ class MainWindow(QMainWindow):
                 "report_path": report_path,
                 "audit_source": self.audit_sources.get(output_pptx, input_pptx),
             }
-            incremental_retry_context[input_pptx] = {
-                "video_profile": new_video_profile,
-                "image_profile": new_image_profile,
-            }
-            retry_paths.append(input_pptx)
             video_count = sum(1 for r in failed_assets if r.is_video)
             image_count = sum(1 for r in failed_assets if not r.is_video)
             self.append_log(
                 f"[{input_pptx.name}] 将只从源文档抽取并重写 {video_count} 个视频、{image_count} 张图片。"
             )
 
-        if not retry_paths:
+        if not incremental_patch_map:
             self.append_log("没有可提档的文件：缺少上一版输出或 report.json。")
-            self.cleanup_incremental_temp_dirs()
             self.update_audit_button_state()
             self.optimize_button.setEnabled(bool(self.failed_audits))
             return
 
-        self._suppress_settings_reset = True
-        try:
-            self.profile_select.setCurrentIndex(PRESET_OPTIONS.index(new_video_profile))
-            self.image_profile_select.setCurrentIndex(
-                IMAGE_PRESET_OPTIONS.index(new_image_profile)
+        self.start_job(
+            retry=IncrementalRetry(
+                new_video_profile, new_image_profile, incremental_patch_map
             )
-            self.target_input.clear()
-        finally:
-            self._suppress_settings_reset = False
-
-        self.append_log(
-            f"增量提档策略：视频({new_video_profile}), 图片({new_image_profile})。"
-            "低/中档失败项按高保真重压；高保真仍失败时保留压缩结果并停止。"
         )
-
-        self.incremental_patch_map = incremental_patch_map
-        self.incremental_retry_context = incremental_retry_context
-        # Only the failed subset is retried. Keep other files and their results visible.
-        self.last_settings_signature = self.current_settings_signature()
-        self.refresh_file_list()
-        self.refresh_info_text()
-        self.auto_audit_after_compression = True
-        self.start_job(selected_paths=retry_paths)
         if not self.is_running:
-            self.auto_audit_after_compression = False
-            self.incremental_patch_map = None
-            self.incremental_retry_context = {}
             self.optimize_button.setEnabled(bool(self.failed_audits))
-
-    def cleanup_incremental_temp_dirs(self) -> None:
-        temp_dirs = getattr(self, "_incremental_temp_dirs", [])
-        for temp_dir in temp_dirs:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-        if hasattr(self, "_incremental_temp_dirs"):
-            delattr(self, "_incremental_temp_dirs")
 
     def report_for_output(self, output_path: Path) -> Path:
         # Legacy sidecars remain readable, but are never claimed or deleted.
@@ -3388,6 +3355,9 @@ class MainWindow(QMainWindow):
 
     @Slot(list)
     def _on_single_audit_finished(self, results: list) -> None:
+        retry_context = self.incremental_retry_context.pop(
+            self.audit_worker.input_pptx, None
+        )
         if not results:
             self.append_log("评估未产生结果。")
         else:
@@ -3436,12 +3406,6 @@ class MainWindow(QMainWindow):
                 if r.ssim is not None and r.ssim < threshold:
                     failed_assets.append(r)
 
-            retry_context_map = getattr(self, "incremental_retry_context", {})
-            retry_context = (
-                retry_context_map.pop(self.audit_worker.input_pptx, None)
-                if retry_context_map
-                else None
-            )
             can_incremental_optimize = (
                 self.audit_worker.input_pptx.suffix.lower() == ".pptx"
             )
@@ -3452,21 +3416,21 @@ class MainWindow(QMainWindow):
                     f"（视频 {self.video_threshold_spinbox.value():.2f} / "
                     f"图片 {self.image_threshold_spinbox.value():.2f}）"
                 )
-                if self.target_input.text().strip():
-                    self.append_log("  - 注意：强制指定目标大小可能会导致画质下降。")
+                if not retry_context and self.audit_worker.used_size_target:
+                    self.append_log(
+                        "目标大小可能会限制画质。"
+                        if self.language == "zh"
+                        else "The size target may limit quality."
+                    )
                 retryable_assets = failed_assets
                 terminal_assets = []
                 if retry_context:
                     retryable_assets = []
                     for asset in failed_assets:
                         current_profile = (
-                            retry_context["video_profile"]
-                            if asset.is_video
-                            else retry_context["image_profile"]
+                            retry_context[0] if asset.is_video else retry_context[1]
                         )
-                        if current_profile == "high":
-                            terminal_assets.append(asset)
-                        elif current_profile == "none":
+                        if current_profile in {"high", "lossless", "none"}:
                             terminal_assets.append(asset)
                         else:
                             retryable_assets.append(asset)
@@ -3568,6 +3532,8 @@ class MainWindow(QMainWindow):
         self,
         quality_mode: str = "safe",
         selected_paths: list[Path] | None = None,
+        *,
+        retry: IncrementalRetry | None = None,
     ) -> None:
         if self.audit_thread is not None:
             return
@@ -3579,8 +3545,18 @@ class MainWindow(QMainWindow):
                 self.text["missing_file_title"], self.text["missing_file_body"]
             )
             return
+        if retry is not None:
+            selected_paths = list(retry.patches)
+        pending_paths = (
+            self.pending_paths() if selected_paths is None else selected_paths
+        )
+        if not pending_paths:
+            self.show_dialog(
+                self.text["no_pending_title"], self.text["no_pending_body"]
+            )
+            return
         try:
-            target_size_mb = self.current_target_size()
+            target_size_mb = None if retry else self.current_target_size()
         except ValueError:
             self.show_dialog(
                 self.text["invalid_size_title"], self.text["invalid_size_number"]
@@ -3593,8 +3569,8 @@ class MainWindow(QMainWindow):
             )
             self.target_input.setFocus()
             return
-        pending_paths = selected_paths or self.pending_paths()
         requires_target = self._requires_target(pending_paths)
+        use_presets = False
         if (
             quality_mode == "safe"
             and target_size_mb is not None
@@ -3608,34 +3584,36 @@ class MainWindow(QMainWindow):
                 self.text["batch_size_title"],
                 self.text["batch_document_target"].format(size=target_size_mb)
                 if requires_target
-                else self.text["batch_size_body"],
+                else self.text["batch_size_body"].format(size=target_size_mb),
                 choices,
             )
             if answer == "preset" and not requires_target:
                 target_size_mb = None
-                self.target_input.clear()
-                pending_paths = selected_paths or self.pending_paths()
+                use_presets = True
             elif answer != "continue":
                 return
 
-        profile = self.profile_select.currentData() or "high"
-        image_profile = self.image_profile_select.currentData() or "high"
+        profile = (
+            retry.video_profile
+            if retry
+            else self.profile_select.currentData() or "high"
+        )
+        image_profile = (
+            retry.image_profile
+            if retry
+            else self.image_profile_select.currentData() or "high"
+        )
         if (
             profile == "none"
             and image_profile == "none"
             and getattr(self, "asset_pre_encoded_map", None) is None
-            and getattr(self, "incremental_patch_map", None) is None
+            and retry is None
         ):
             self.show_dialog(
                 self.text["no_media_profile_title"], self.text["no_media_profile_body"]
             )
             return
-        if not pending_paths:
-            self.show_dialog(
-                self.text["no_pending_title"], self.text["no_pending_body"]
-            )
-            return
-        if self._requires_target(pending_paths):
+        if requires_target:
             if target_size_mb is None:
                 self.show_dialog(
                     self.text["document_target_required_title"],
@@ -3694,7 +3672,7 @@ class MainWindow(QMainWindow):
             if video_library_root is None:
                 video_library_root = self.choose_archive_library()
                 if video_library_root is None:
-                    self.append_log("[STOP] 已取消选择视频库，未开始压缩。")
+                    self.append_log("[STOP] " + self.text["archive_cancelled"])
                     return
         image_library_root = None
         image_archive_category = self.image_archive_category_input.text().strip()
@@ -3707,7 +3685,7 @@ class MainWindow(QMainWindow):
             if image_library_root is None:
                 image_library_root = self.choose_image_library()
                 if image_library_root is None:
-                    self.append_log("[STOP] 已取消选择图片库，未开始压缩。")
+                    self.append_log("[STOP] " + self.text["image_archive_cancelled"])
                     return
         compression_history_root = None
         if self.skip_compressed_checkbox.isChecked():
@@ -3725,6 +3703,8 @@ class MainWindow(QMainWindow):
         self.event_log.setPlainText(
             self.text["job_started"].format(count=len(pending_paths))
         )
+        if use_presets:
+            self.append_log(self.text["preset_button"])
         self.set_running(True)
 
         self.worker_thread = QThread(self)
@@ -3758,9 +3738,12 @@ class MainWindow(QMainWindow):
         self.worker.asset_pre_encoded_map = getattr(self, "asset_pre_encoded_map", None)
         if hasattr(self, "asset_pre_encoded_map"):
             delattr(self, "asset_pre_encoded_map")
-        self.worker.incremental_patch_map = getattr(self, "incremental_patch_map", None)
-        if hasattr(self, "incremental_patch_map"):
-            delattr(self, "incremental_patch_map")
+        self.incremental_retry_context.clear()
+        if retry:
+            self.worker.incremental_patch_map = retry.patches
+            self.incremental_retry_context = dict.fromkeys(
+                pending_paths, (profile, image_profile)
+            )
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.started.connect(self.worker.run)
         self.worker.file_started.connect(self.on_file_started)
@@ -3805,8 +3788,9 @@ class MainWindow(QMainWindow):
 
     def on_file_started(self, path: object, size_bytes: int) -> None:
         source_path = Path(path)
-        self.original_sizes[source_path] = size_bytes
-        self.output_paths.pop(source_path, None)
+        if source_path not in self.incremental_retry_context:
+            self.original_sizes[source_path] = size_bytes
+            self.output_paths.pop(source_path, None)
         self.active_path = source_path
         self.file_statuses[source_path] = "running"
         self.current_file_label.setText(
@@ -3884,6 +3868,14 @@ class MainWindow(QMainWindow):
                 self.remember_report_path(output_pptx)
         for failed_path, _ in failures:
             self.file_statuses[failed_path] = "failed"
+        if cancelled:
+            # Incremental encoding checks for cancellation before patching the
+            # previous output. Never enqueue that completed file as a fresh job.
+            for path in self.incremental_retry_context:
+                if self.file_statuses.get(path) in {"queued", "running"}:
+                    output = self.output_paths.get(path)
+                    if output and output.is_file():
+                        self.file_statuses[path] = "done"
         # A partial batch must not discard safe results from earlier batches.
         processed = {item[0] for item in results}
         candidates = [
@@ -3904,13 +3896,14 @@ class MainWindow(QMainWindow):
                 candidates.append(Path(source_path))
         self._set_forced_candidates(candidates)
         if cancelled:
+            self.incremental_retry_context.clear()
             stopped = Path(stopped_path) if stopped_path else self.active_path
             for path, state in list(self.file_statuses.items()):
                 if state == "queued":
                     self.file_statuses[path] = "pending"
                 elif state == "running":
                     self.file_statuses[path] = "stopped"
-            if stopped is not None and stopped in self.file_statuses:
+            if stopped in self.file_statuses and self.file_statuses[stopped] != "done":
                 self.file_statuses[stopped] = "stopped"
             self.active_path = None
             self.refresh_file_list()
@@ -3921,7 +3914,6 @@ class MainWindow(QMainWindow):
                 self.worker_thread.quit()
                 self.worker_thread = None
             self.worker = None
-            self.cleanup_incremental_temp_dirs()
             return
         self.active_path = None
         self.refresh_file_list()
@@ -3955,7 +3947,6 @@ class MainWindow(QMainWindow):
             self.worker_thread.quit()
             self.worker_thread = None
         self.worker = None
-        self.cleanup_incremental_temp_dirs()
         dialog_body = summary + "\n\n" + self.text["completion_hint"]
         if len(completed) == 1:
             _, output_path, size_bytes, _, _ = completed[0]
@@ -3969,17 +3960,23 @@ class MainWindow(QMainWindow):
             dialog_title = (
                 self.text["batch_done"] if total > 1 else self.text["done_title"]
             )
-        auto_audit = getattr(self, "auto_audit_after_compression", False) or (
-            bool(completed) and self.auto_optimize_checkbox.isChecked()
+        completed_paths = {item[0] for item in completed}
+        self.incremental_retry_context = {
+            path: profiles
+            for path, profiles in self.incremental_retry_context.items()
+            if path in completed_paths
+        }
+        auto_audit = bool(completed) and (
+            bool(self.incremental_retry_context)
+            or self.auto_optimize_checkbox.isChecked()
         )
         if not auto_audit:
             self.show_dialog(dialog_title, dialog_body)
         else:
-            self.auto_audit_after_compression = False
-            self.run_audit({item[0] for item in completed})
+            self.run_audit(completed_paths)
 
     def on_failed(self, message: str) -> None:
-        self.auto_audit_after_compression = False
+        self.incremental_retry_context.clear()
         self.current_file_label.setText(self.text["failed_status"])
         self.append_log(f"[ERR] {message}")
         self.set_running(False)
@@ -3988,7 +3985,6 @@ class MainWindow(QMainWindow):
             self.worker_thread.quit()
             self.worker_thread = None
         self.worker = None
-        self.cleanup_incremental_temp_dirs()
         self.show_dialog(self.text["failed_title"], message)
 
     def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
@@ -4013,7 +4009,6 @@ class MainWindow(QMainWindow):
                 continue
             thread.quit()
             thread.wait()
-        self.cleanup_incremental_temp_dirs()
         self.cleanup_session_reports()
         self._report_session.cleanup()
         super().closeEvent(event)

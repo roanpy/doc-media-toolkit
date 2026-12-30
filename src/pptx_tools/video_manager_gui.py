@@ -2076,6 +2076,7 @@ class MainWindow(QMainWindow):
         )
         self.video_tree.itemSelectionChanged.connect(self._update_action_states)
         self.video_tree.itemSelectionChanged.connect(self._update_detail_drawer)
+        self.video_tree.itemClicked.connect(self._reopen_detail_drawer)
         self.video_tree.itemDoubleClicked.connect(
             lambda _item, _column: self.preview_selected()
         )
@@ -2657,6 +2658,12 @@ class MainWindow(QMainWindow):
             max(preview_floor, min(round(width * 9 / 16), remaining))
         )
 
+    def _reopen_detail_drawer(self, item: QTreeWidgetItem, _column: int) -> None:
+        # A second click on the current row does not change selection. Do not
+        # interrupt an active preview when the drawer is already open.
+        if self.detail_drawer.isHidden() and item is self.video_tree.currentItem():
+            self._update_detail_drawer()
+
     def _update_detail_drawer(self) -> None:
         self.detail_media_player.stop()
         self.detail_media_stack.setCurrentWidget(self.detail_preview)
@@ -2753,11 +2760,15 @@ class MainWindow(QMainWindow):
         self.detail_duration_label.setText("0:00")
 
     def _close_detail_drawer(self) -> None:
+        focus = QApplication.focusWidget()
+        restore_focus = focus is not None and self.detail_drawer.isAncestorOf(focus)
         self.detail_media_player.stop()
         self.detail_media_stack.setCurrentWidget(self.detail_preview)
         self.detail_seek_bar.hide()
         self._reset_detail_seek_bar()
         self.detail_drawer.hide()
+        if restore_focus:
+            self.video_tree.setFocus()
 
     def _detail_playback_failed(self, _error: QMediaPlayer.Error, message: str) -> None:
         if not message:
@@ -3413,6 +3424,26 @@ class MainWindow(QMainWindow):
         self.dragEnterEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if (
+            event.type() == QEvent.Type.KeyPress
+            and watched is getattr(self, "video_tree", None)
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and self.detail_drawer.isHidden()
+            and self.video_tree.currentItem() is not None
+            and self.video_tree.currentItem().isSelected()
+        ):
+            self._update_detail_drawer()
+            return True
+        # The toolbox reparents the content widget, bypassing this QMainWindow.
+        if (
+            watched is getattr(self, "content_widget", None)
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Escape
+            and self.detail_drawer.isVisible()
+        ):
+            self._close_detail_drawer()
+            event.accept()
+            return True
         if (
             watched is getattr(self, "content_widget", None)
             and event.type() == QEvent.Type.Resize
@@ -5190,17 +5221,6 @@ class MainWindow(QMainWindow):
             tr("视频库"),
             message,
         )
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        if (
-            event.key() == Qt.Key.Key_Escape
-            and hasattr(self, "detail_drawer")
-            and self.detail_drawer.isVisible()
-        ):
-            self._close_detail_drawer()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.cancel_library_open()

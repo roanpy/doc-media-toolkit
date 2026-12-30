@@ -50,6 +50,7 @@ class QualityAuditWorker(QObject):
         self.original_source = original_source or input_pptx
         self.output_pptx = output_pptx
         self.report_path = report_path
+        self.used_size_target = False
         self.cancel_requested = False
         self._active_procs: set[subprocess.Popen] = set()
         self._process_lock = threading.Lock()
@@ -289,6 +290,7 @@ class QualityAuditWorker(QObject):
                 self.log.emit(f"读取报告文件失败: {e}")
                 return
 
+            self.used_size_target = report_data.get("target_size_mb") is not None
             assets_to_check = []
             for video in report_data.get("videos", []):
                 if video.get("status") not in {"encoded", "encoded_gpu", "copied"}:
