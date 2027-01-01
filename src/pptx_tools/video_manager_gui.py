@@ -79,6 +79,7 @@ from pptx_tools.appearance import (
     ui_color,
 )
 from pptx_tools.manager_i18n import tr
+from pptx_tools.media_browser import MediaBrowser, COVER_ROLE, CAPTION_ROLE
 from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
     LibraryEmptyState,
@@ -1638,19 +1639,9 @@ class VideoLibraryTree(QTreeWidget):
         selected = bool(option.state & QStyle.State.State_Selected)
         is_family = not index.parent().isValid()
         if is_family:
-            if not selected:
+            if not selected and self.isExpanded(index):
                 painter.fillRect(rect, semantic_color("tableGroup"))
             super().drawRow(painter, option, index)
-            painter.save()
-            painter.setPen(QPen(semantic_color("borderStrong"), 1))
-            painter.drawLine(rect.left(), rect.top(), rect.right(), rect.top())
-            accent = (
-                semantic_color("accent") if selected else semantic_color("borderStrong")
-            )
-            painter.fillRect(
-                rect.left(), rect.top() + 2, 3, max(1, rect.height() - 4), accent
-            )
-            painter.restore()
             return
         if not selected:
             painter.fillRect(rect, semantic_color("tableRow"))
@@ -2035,6 +2026,7 @@ class MainWindow(QMainWindow):
 
     def _build_library_panel(self) -> QGroupBox:
         box = QGroupBox(tr("视频源与已知版本"))
+        box.setObjectName("libraryPanel")
         layout = QVBoxLayout(box)
         self.library_empty = LibraryEmptyState(
             tr("先新建或打开一个视频库\n\n可从 PPTX 提取，或导入外部视频自动匹配"),
@@ -2060,7 +2052,7 @@ class MainWindow(QMainWindow):
         self.video_tree.setColumnWidth(3, 85)
         self.video_tree.setColumnWidth(4, 80)
         self.video_tree.setColumnWidth(5, 190)
-        self.video_tree.setAlternatingRowColors(False)
+        self.video_tree.setAlternatingRowColors(True)
         self.video_tree.setUniformRowHeights(True)
         self.video_tree.setItemDelegate(VideoStatusDelegate(self.video_tree))
         self.video_tree.header().sectionResized.connect(self._save_column_widths)
@@ -2377,9 +2369,19 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.library_actions)
         self.library_panel = box
         self._build_detail_drawer()
+        self.browser = MediaBrowser(self.video_tree, video=True)
+        self.tile_viewport = self.browser.tiles.viewport()
+        self.tile_viewport.setAcceptDrops(True)
+        self.tile_viewport.installEventFilter(self)
+        self.browser.modeChanged.connect(self._change_view)
+        self.browser.previewRequested.connect(self.preview_selected)
+        self.browser.tiles.clicked.connect(
+            lambda _: self._reopen_detail_drawer(self.video_tree.currentItem(), 0)
+        )
+        self._change_view(self.browser.mode)
         browser = QHBoxLayout()
         browser.addWidget(self.library_empty, 1)
-        browser.addWidget(self.video_tree, 3)
+        browser.addWidget(self.browser, 3)
         browser.addWidget(self.detail_drawer, 2)
         layout.addLayout(browser, 1)
         self.detail_drawer.installEventFilter(self)
@@ -2546,6 +2548,10 @@ class MainWindow(QMainWindow):
         seek_layout.addWidget(self.detail_position_label)
         seek_layout.addWidget(self.detail_seek_slider, 1)
         seek_layout.addWidget(self.detail_duration_label)
+        self.detail_mute = QPushButton(tr("静音"))
+        self.detail_mute.setCheckable(True)
+        self.detail_mute.toggled.connect(self.detail_audio_output.setMuted)
+        seek_layout.addWidget(self.detail_mute)
         self.detail_seek_bar.hide()
         drawer_layout.addWidget(self.detail_seek_bar)
         self.detail_media_player.durationChanged.connect(self._detail_duration_changed)
@@ -2620,6 +2626,18 @@ class MainWindow(QMainWindow):
         self.detail_drawer.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         self.detail_drawer.hide()
 
+    def _change_view(self, mode):
+        self.browser.place_preview(
+            self.detail_drawer.layout(), self.detail_media_stack, self.detail_seek_bar
+        )
+        if mode == "gallery":
+            self.detail_media_stack.setMinimumHeight(0)
+            self.detail_media_stack.setMaximumHeight(16777215)
+            if self.video_tree.currentItem() and self.detail_drawer.isHidden():
+                self._update_detail_drawer()
+        if self.detail_drawer.isVisible():
+            self._fit_detail_contents()
+
     def _fit_detail_contents(self) -> None:
         """Fit the preview and secondary fields to the space left by essential controls."""
         drawer = self.detail_drawer
@@ -2635,10 +2653,11 @@ class MainWindow(QMainWindow):
         width = drawer.contentsRect().width() - margins.left() - margins.right()
         remaining = drawer.contentsRect().height() - margins.top() - margins.bottom()
         essentials = [self._detail_header, self._detail_actions, self.detail_status]
-        if not self.detail_seek_bar.isHidden():
+        gallery = self.detail_media_stack.parentWidget() is not drawer
+        if not gallery and not self.detail_seek_bar.isHidden():
             essentials.append(self.detail_seek_bar)
         remaining -= sum(item.sizeHint().height() + gap for item in essentials)
-        preview_floor = min(160, max(0, remaining))
+        preview_floor = 0 if gallery else min(160, max(0, remaining))
         # Keep the important metadata first. A horizontal row costs one line, not
         # the sum of its cards. Never use the length of a translated label.
         for row in (
@@ -2654,9 +2673,10 @@ class MainWindow(QMainWindow):
                 widget.setVisible(visible)
             if visible:
                 remaining -= height
-        self.detail_media_stack.setFixedHeight(
-            max(preview_floor, min(round(width * 9 / 16), remaining))
-        )
+        if not gallery:
+            self.detail_media_stack.setFixedHeight(
+                max(preview_floor, min(round(width * 9 / 16), remaining))
+            )
 
     def _reopen_detail_drawer(self, item: QTreeWidgetItem, _column: int) -> None:
         # A second click on the current row does not change selection. Do not
@@ -2768,7 +2788,9 @@ class MainWindow(QMainWindow):
         self._reset_detail_seek_bar()
         self.detail_drawer.hide()
         if restore_focus:
-            self.video_tree.setFocus()
+            (
+                self.video_tree if self.browser.mode == "list" else self.browser.tiles
+            ).setFocus()
 
     def _detail_playback_failed(self, _error: QMediaPlayer.Error, message: str) -> None:
         if not message:
@@ -2923,6 +2945,7 @@ class MainWindow(QMainWindow):
             self.video_tree.setUpdatesEnabled(True)
         if selected_hidden:
             self.video_tree.setCurrentItem(None)
+        self.browser.sync_filter(visible_families > 0)
         if total_families:
             self.video_tree.setVisible(visible_families > 0)
             self.library_empty.setVisible(visible_families == 0)
@@ -3049,8 +3072,14 @@ class MainWindow(QMainWindow):
         for button in self.selection_action_buttons:
             button.setEnabled(selected)
         item = self.video_tree.currentItem() if selected else None
+        self.review_button.setVisible(item is not None)
+        self.import_button.setVisible(item is not None)
         self.activate_button.setEnabled(
             bool(item and item.data(1, Qt.ItemDataRole.UserRole))
+        )
+        self.activate_button.setVisible(
+            self.activate_button.isEnabled()
+            and not getattr(self, "_compact_layout", False)
         )
         family, variant = self.selected_family_variant() if selected else (None, None)
         referenced = bool(
@@ -3128,14 +3157,22 @@ class MainWindow(QMainWindow):
     def _save_column_widths(
         self, _index: int = -1, _old: int = 0, _new: int = 0
     ) -> None:
-        if not hasattr(self, "video_tree") or getattr(
-            self, "_restoring_columns", False
+        if (
+            _new == 0
+            or _old == 0
+            or not hasattr(self, "video_tree")
+            or getattr(self, "_restoring_columns", False)
         ):
             return
+        previous = self.settings.value("video_library/column_widths")
         widths = [
             self.video_tree.columnWidth(col)
             for col in range(self.video_tree.columnCount() - 1)
         ]
+        if isinstance(previous, (list, tuple)):
+            for col, value in enumerate(previous[: len(widths)]):
+                if self.video_tree.isColumnHidden(col):
+                    widths[col] = value
         self.settings.setValue("video_library/column_widths", widths)
 
     def _restore_column_widths(self) -> None:
@@ -3461,8 +3498,10 @@ class MainWindow(QMainWindow):
         }:
             suffixes = {".pptx"}
             handler = self.set_files
-        elif watched is getattr(self, "video_tree", None) or watched is getattr(
-            self, "video_tree_viewport", None
+        elif watched in (
+            getattr(self, "video_tree", None),
+            getattr(self, "video_tree_viewport", None),
+            getattr(self, "tile_viewport", None),
         ):
             suffixes = VIDEO_SUFFIXES
             handler = self.import_external_paths
@@ -3504,8 +3543,12 @@ class MainWindow(QMainWindow):
         self.library_filter_input.setMinimumWidth(120 if compact else 180)
         self.library_filter_input.setMaximumWidth(180 if compact else 320)
         self.attention_filter_combo.setVisible(compact)
-        self.activate_button.setVisible(not compact)
-        self.pending_button.setVisible(not compact)
+        self.activate_button.setVisible(
+            not compact and self.activate_button.isEnabled()
+        )
+        self.pending_button.setVisible(
+            not compact and bool(getattr(self, "_pending_count", 0))
+        )
         for button in self.library_stat_buttons.values():
             button.setVisible(not compact)
             button.setMinimumWidth(56 if compact else 0)
@@ -3600,10 +3643,11 @@ class MainWindow(QMainWindow):
         if prev_item is not None:
             prev_family_id = prev_item.data(0, Qt.ItemDataRole.UserRole)
             prev_variant_id = prev_item.data(1, Qt.ItemDataRole.UserRole)
-        collapsed_families = {
-            self.video_tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)
+        expansion = {
+            self.video_tree.topLevelItem(i).data(
+                0, Qt.ItemDataRole.UserRole
+            ): self.video_tree.topLevelItem(i).isExpanded()
             for i in range(self.video_tree.topLevelItemCount())
-            if not self.video_tree.topLevelItem(i).isExpanded()
         }
         prev_scroll = self.video_tree.verticalScrollBar().value()
 
@@ -3628,6 +3672,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 pending_count = 0
             self.pending_button.setText(f"{tr('待清理 (')}{pending_count})")
+            self._pending_count = pending_count
+            self.pending_button.setVisible(
+                bool(pending_count) and not getattr(self, "_compact_layout", False)
+            )
             has_families = bool(self.project.families())
             self.video_tree.setVisible(has_families)
             self.library_empty.setVisible(not has_families)
@@ -3728,6 +3776,16 @@ class MainWindow(QMainWindow):
                 for num_col in (1, 2, 3, 4):
                     family_item.setTextAlignment(num_col, right_align)
                 family_item.setData(0, Qt.ItemDataRole.UserRole, family["id"])
+                family_item.setData(
+                    0,
+                    COVER_ROLE,
+                    (str(self.project.root), source["path"], float(duration or 0)),
+                )
+                family_item.setData(
+                    0,
+                    CAPTION_ROLE,
+                    family.get("summary") or f"{fam_res} · {fam_status}",
+                )
                 family_item.setData(
                     0,
                     REVIEW_TAGS_ROLE,
@@ -3836,8 +3894,18 @@ class MainWindow(QMainWindow):
                         restore_item = child
             self.video_tree.addTopLevelItems(rows)
             for item in rows:
+                key = item.data(0, Qt.ItemDataRole.UserRole)
                 item.setExpanded(
-                    item.data(0, Qt.ItemDataRole.UserRole) not in collapsed_families
+                    expansion.get(
+                        key,
+                        any(
+                            variant_statuses.get(
+                                item.child(i).data(1, Qt.ItemDataRole.UserRole)
+                            )
+                            not in ("available", None)
+                            for i in range(item.childCount())
+                        ),
+                    )
                 )
             if restore_item is not None:
                 self.video_tree.setCurrentItem(restore_item)
@@ -4311,7 +4379,7 @@ class MainWindow(QMainWindow):
             return
         if self.detail_media_player.source().toLocalFile() != str(path):
             self._reset_detail_seek_bar()
-        self.detail_media_player.setSource(QUrl.fromLocalFile(str(path)))
+            self.detail_media_player.setSource(QUrl.fromLocalFile(str(path)))
         self.detail_media_stack.setCurrentWidget(self.detail_video)
         self.detail_seek_bar.show()
         self.detail_drawer.show()

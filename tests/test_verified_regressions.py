@@ -965,6 +965,92 @@ class DesktopLifecycleTest(unittest.TestCase):
                 "video_library/sort_descending", self.library_sort_descending
             )
 
+    def test_browser_bounded_covers_do_not_follow_outside_files(self) -> None:
+        from pptx_tools.media_browser import MAX_EDGE, read_cover
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "library"
+            root.mkdir()
+            source = Image.new("RGB", (1000, 500), "red")
+            source.save(root / "large.png")
+            source.save(root.parent / "outside.png")
+            thumb = read_cover(str(root), "large.png", None)
+            self.assertEqual((thumb.width(), thumb.height()), (MAX_EDGE, MAX_EDGE // 2))
+            for invalid in ("../outside.png", "missing.png", "."):
+                self.assertTrue(read_cover(str(root), invalid, None).isNull())
+
+    def test_image_browser_routes_keyboard_and_filter_to_one_asset(self) -> None:
+        self.settings.remove("image_library/view")
+        self.addCleanup(self.settings.remove, "image_library/view")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = ImageProject.create(root / "images")
+            for name in ("red", "blue", "green"):
+                path = root / f"{name}.png"
+                Image.new("RGB", (64, 32), name).save(path)
+                project.import_paths([path], category="Demo")
+            window = ImageLibraryMainWindow()
+            self.addCleanup(window.close)
+            window.project = project
+            window.refresh_views()
+            window.show()
+            self.app.processEvents()
+            b = window.browser
+            self.assertEqual(b.mode, "grid")
+            initial = b.tiles.gridSize().width()
+            b.zoom.setValue(5)
+            self.assertGreater(b.tiles.gridSize().width(), initial)
+            window.tree.setCurrentItem(window.tree.topLevelItem(0), 2)
+            b.buttons["gallery"].click()
+            self.app.processEvents()
+            self.assertIs(window.preview.parentWidget(), b)
+            QTest.keyClick(b.tiles, Qt.Key_Right)
+            self.app.processEvents()
+            row = window.tree.topLevelItem(1)
+            self.assertIs(window.tree.currentItem(), row)
+            selected = window.selected_asset_id()
+            b.buttons["list"].click()
+            self.assertIs(window.preview.parentWidget(), window.detail_drawer)
+            self.assertEqual(window.selected_asset_id(), selected)
+            self.assertEqual(self.settings.value(b.key), "list")
+            b.density.click()
+            self.assertTrue(b.compact)
+            window.library_filter_input.setText("not-found")
+            self.assertIsNone(window.selected_asset_id())
+            self.assertTrue(b.isHidden())
+            window.library_filter_input.setText(row.text(0))
+            b.buttons["gallery"].click()
+            self.assertEqual(window.selected_asset_id(), selected)
+            self.assertTrue(b.tiles.isRowHidden(0))
+            self.assertFalse(b.tiles.isRowHidden(1))
+            window.close()
+
+    def test_video_browser_keeps_variant_and_preview_across_views(self) -> None:
+        self.settings.remove("video_library/view")
+        self.addCleanup(self.settings.remove, "video_library/view")
+        window = VideoLibraryMainWindow()
+        self.addCleanup(window.close)
+        b = window.browser
+        self.assertEqual(b.mode, "list")
+        family = QTreeWidgetItem(["Demo"])
+        variant = QTreeWidgetItem(["Version"])
+        family.addChild(variant)
+        window.video_tree.addTopLevelItem(family)
+        window.video_tree.setCurrentItem(variant)
+        b.buttons["gallery"].click()
+        self.assertIs(window.detail_media_stack.parentWidget(), b)
+        self.assertEqual(
+            b.tiles.currentIndex(), window.video_tree.indexFromItem(family)
+        )
+        window.detail_mute.click()
+        self.assertTrue(window.detail_audio_output.isMuted())
+        b.buttons["list"].click()
+        self.assertIs(window.video_tree.currentItem(), variant)
+        self.assertIs(window.detail_media_stack.parentWidget(), window.detail_drawer)
+        self.assertTrue(window.video_tree.isColumnHidden(4))
+        b.columns.click()
+        self.assertFalse(window.video_tree.isColumnHidden(4))
+
     def test_image_library_stages_previews_and_imports_files(self) -> None:
         previous = self.settings.value("image_manager/last_project")
         self.settings.remove("image_manager/last_project")

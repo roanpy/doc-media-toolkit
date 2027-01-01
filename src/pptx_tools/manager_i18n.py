@@ -26,7 +26,16 @@ def set_language(language: str) -> None:
 
 
 # English translations keyed by the exact Chinese literal in the GUI modules.
-TRANSLATIONS: dict[str, str] = {}
+TRANSLATIONS: dict[str, str] = {
+    "网格": "Grid",
+    "列表": "List",
+    "画廊": "Gallery",
+    "紧凑": "Compact",
+    "媒体浏览": "Media browser",
+    "缩略图大小": "Thumbnail size",
+    "静音": "Mute",
+    "详细列": "Details",
+}
 
 
 def tr(text: str) -> str:

@@ -42,6 +42,8 @@ Doc Media Toolkit is built for that workflow:
 
 This is not a general-purpose video or image editor. Its media features exist to reduce document size, preserve playable delivery, and manage document assets.
 
+**Browse media:** Images open in Grid and videos in List. Switch to Gallery for a large preview and a filmstrip. Use the arrow keys to navigate and Space to enlarge an image or play/pause a video. Each library type remembers its last view. In List, use Compact for more rows or Details to reveal extra columns.
+
 ## Scope and coverage
 
 | Area | Status | Boundary |
