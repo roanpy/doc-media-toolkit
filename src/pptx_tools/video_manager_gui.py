@@ -4370,16 +4370,17 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.show_error(str(exc))
             return
-        if (
-            self.detail_media_player.source().toLocalFile() == str(path)
-            and self.detail_media_player.playbackState()
+        # Qt returns forward slashes on Windows, whereas str(Path) uses backslashes.
+        source = QUrl.fromLocalFile(str(path))
+        if self.detail_media_player.source() != source:
+            self._reset_detail_seek_bar()
+            self.detail_media_player.setSource(source)
+        elif (
+            self.detail_media_player.playbackState()
             == QMediaPlayer.PlaybackState.PlayingState
         ):
             self.detail_media_player.pause()
             return
-        if self.detail_media_player.source().toLocalFile() != str(path):
-            self._reset_detail_seek_bar()
-            self.detail_media_player.setSource(QUrl.fromLocalFile(str(path)))
         else:
             # Closing the drawer resets the controls, not the loaded source.
             self._detail_duration_changed(self.detail_media_player.duration())

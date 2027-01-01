@@ -2978,6 +2978,14 @@ class DesktopLifecycleTest(unittest.TestCase):
                 window.detail_video,
             )
             player.source.return_value = QUrl.fromLocalFile(str(source))
+            player.playbackState.return_value = QMediaPlayer.PlaybackState.PlayingState
+            with patch.object(
+                window, "selected_family_variant", return_value=(family, None)
+            ):
+                window.preview_selected()
+            player.pause.assert_called_once_with()
+            player.setSource.assert_called_once()
+            player.playbackState.return_value = QMediaPlayer.PlaybackState.StoppedState
             player.duration.return_value = 65000
             player.position.return_value = 0
             window._close_detail_drawer()
