@@ -320,13 +320,28 @@ QTreeWidget::item:selected {
     background: @selection;
     color: #ffffff;
 }
-QTreeWidget#videoLibraryTree {
-    background: @tableRow;
-    border: 1px solid @border;
-    border-radius: 6px;
+QGroupBox#libraryPanel, QListView#assetTiles {
+    border: none;
+    background: @surface;
+    color: @textPrimary;
 }
-QTreeWidget#videoLibraryTree::item {
-    border-bottom: 1px solid @divider;
+QPushButton#browserMode {
+    border: 1px solid transparent;
+    background: transparent;
+    padding: 2px 9px;
+    color: @textSecondary;
+    min-height: 22px;
+}
+QPushButton#browserMode:hover { background: @surfaceHover; }
+QPushButton#browserMode:checked { background: @selection; color: #ffffff; }
+QPushButton#browserMode:focus { border: 1px solid @focus; }
+QTreeWidget#imageLibraryTree, QTreeWidget#videoLibraryTree {
+    background: @tableRow;
+    border: 1px solid transparent;
+}
+QTreeWidget#imageLibraryTree:focus, QTreeWidget#videoLibraryTree:focus { border-color: @focus; }
+QTreeWidget#imageLibraryTree::item, QTreeWidget#videoLibraryTree::item {
+    border: none;
     padding: 2px 6px;
 }
 QTreeWidget#videoLibraryTree QHeaderView::section {

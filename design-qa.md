@@ -38,6 +38,19 @@ or duplicate a widget shared by two workspaces. Extend `appearance.py`,
 then align repeated interactions across tools. Defer larger layout changes
 until a reproducible workflow or timing measurement justifies them.
 
+## Media browser verification
+
+Use the same filtered rows in Grid, List and Gallery. The drawer and filmstrip
+must refer to the same selection. Keep technical columns optional, fit rather
+than crop previews, and do not start playback on selection.
+
+Checked on macOS with isolated Qt offscreen windows and synthetic images
+and video: 960×620 in both languages, 1280×720 in Chinese and 1440×900
+in English, across light and dark palettes. Checked keyboard selection,
+zero-result recovery, long video names, playback, pause, resume and switching
+away from a playing clip. This does not cover Windows rendering, screen readers
+or performance on cloud-backed libraries.
+
 ## Historical baseline (2026-12-29, before the split video detail view)
 
 - Semantic theme refactor (`pptx_tools.appearance.SEMANTIC_PALETTE`) verified in

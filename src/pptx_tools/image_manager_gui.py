@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from pptx_tools.appearance import apply_sheet
 from pptx_tools.image_manager import ImageProject
 from pptx_tools.manager_i18n import tr
+from pptx_tools.media_browser import MediaBrowser, COVER_ROLE, CAPTION_ROLE
 from pptx_tools.media_manager_ui import (
     MEDIA_MANAGER_STYLESHEET,
     LibraryEmptyState,
@@ -591,6 +592,7 @@ class MainWindow(QMainWindow):
         root.addWidget(workflow)
 
         box = QGroupBox(tr("图片资产"))
+        box.setObjectName("libraryPanel")
         box_layout = QVBoxLayout(box)
         box_layout.setContentsMargins(10, 12, 10, 10)
         box_layout.setSpacing(8)
@@ -772,8 +774,13 @@ class MainWindow(QMainWindow):
         self.tree.setColumnWidth(4, 90)
         self.tree.setColumnWidth(5, 100)
         self.tree.setColumnWidth(6, 60)
+        self.tree.setObjectName("imageLibraryTree")
+        self.tree.setRootIsDecorated(False)
+        self.browser = MediaBrowser(self.tree)
+        self.browser.previewRequested.connect(self._show_full_image_preview)
+        self.tree.itemDoubleClicked.connect(lambda *_: self._show_full_image_preview())
         list_layout.addWidget(self.library_empty, 1)
-        list_layout.addWidget(self.tree, 1)
+        list_layout.addWidget(self.browser, 1)
         splitter.addWidget(list_panel)
 
         detail = QFrame()
@@ -781,7 +788,7 @@ class MainWindow(QMainWindow):
         self.detail_drawer = detail
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(12, 12, 12, 12)
-        self.detail_title = QLabel(tr("选择图片查看详情"))
+        self.detail_title = ElidedLabel(tr("选择图片查看详情"))
         self.detail_title.setObjectName("detailTitle")
         self.preview = QLabel(tr("暂无预览"))
         self.preview.setObjectName("imagePreview")
@@ -813,6 +820,8 @@ class MainWindow(QMainWindow):
         detail_layout.addWidget(self.detail_meta)
         detail_layout.addWidget(self.detail_summary)
         detail_layout.addWidget(self.detail_origins, 1)
+        self.browser.modeChanged.connect(self._change_view)
+        self._change_view(self.browser.mode)
         splitter.addWidget(detail)
         splitter.setSizes([820, 360])
         splitter.setStretchFactor(0, 1)
@@ -1033,6 +1042,10 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self._sync_actions()
 
+    def _change_view(self, mode):
+        self.browser.place_preview(self.detail_drawer.layout(), self.preview)
+        self.detail_drawer.setVisible(self.tree.currentItem() is not None)
+
     def refresh_views(self) -> None:
         selected_id = self.selected_asset_id()
         self.tree.setUpdatesEnabled(False)
@@ -1114,6 +1127,14 @@ class MainWindow(QMainWindow):
                     ]
                 )
                 item.setData(0, Qt.ItemDataRole.UserRole, asset["id"])
+                item.setData(
+                    0, COVER_ROLE, (str(self.project.root), asset["path"], None)
+                )
+                item.setData(
+                    0,
+                    CAPTION_ROLE,
+                    asset.get("summary") or f"{item.text(1)} · {item.text(2)}",
+                )
                 for num_col in (2, 4, 6):
                     item.setTextAlignment(num_col, right_align)
                 for col in range(self.tree.columnCount()):
@@ -1156,7 +1177,8 @@ class MainWindow(QMainWindow):
         finally:
             self.tree.setUpdatesEnabled(True)
         self.tree.setVisible(visible_assets > 0)
-        self.detail_drawer.setVisible(visible_assets > 0)
+        self.browser.sync_filter(visible_assets > 0)
+        self.detail_drawer.setVisible(self.tree.currentItem() is not None)
         self.library_empty.setVisible(visible_assets == 0)
         if visible_assets == 0:
             self.library_empty.setText(
@@ -1283,6 +1305,7 @@ class MainWindow(QMainWindow):
     def refresh_detail(self) -> None:
         self._sync_actions()
         asset = self.selected_asset()
+        self.detail_drawer.setVisible(asset is not None)
         if asset is None or self.project is None:
             self.detail_title.setText(tr("选择图片查看详情"))
             self.preview.setPixmap(QPixmap())
@@ -1292,6 +1315,7 @@ class MainWindow(QMainWindow):
             self.detail_origins.clear()
             return
         self.detail_title.setText(asset["name"])
+        self.detail_title.setToolTip(asset["name"])
         self.preview.setText("")
         pixmap = self._load_preview_cached(self.project.asset_path(asset))
         if pixmap.isNull():
