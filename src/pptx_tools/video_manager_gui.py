@@ -4380,6 +4380,10 @@ class MainWindow(QMainWindow):
         if self.detail_media_player.source().toLocalFile() != str(path):
             self._reset_detail_seek_bar()
             self.detail_media_player.setSource(QUrl.fromLocalFile(str(path)))
+        else:
+            # Closing the drawer resets the controls, not the loaded source.
+            self._detail_duration_changed(self.detail_media_player.duration())
+            self._detail_position_changed(self.detail_media_player.position())
         self.detail_media_stack.setCurrentWidget(self.detail_video)
         self.detail_seek_bar.show()
         self.detail_drawer.show()

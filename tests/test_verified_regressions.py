@@ -2977,6 +2977,19 @@ class DesktopLifecycleTest(unittest.TestCase):
                 window.detail_media_stack.currentWidget(),
                 window.detail_video,
             )
+            player.source.return_value = QUrl.fromLocalFile(str(source))
+            player.duration.return_value = 65000
+            player.position.return_value = 0
+            window._close_detail_drawer()
+            self.assertFalse(window.detail_seek_slider.isEnabled())
+            with patch.object(
+                window, "selected_family_variant", return_value=(family, None)
+            ):
+                window.preview_selected()
+            player.setSource.assert_called_once()
+            self.assertTrue(window.detail_seek_slider.isEnabled())
+            self.assertEqual(window.detail_seek_slider.maximum(), 65000)
+            self.assertEqual(window.detail_duration_label.text(), "1:05")
             window.close()
 
     def test_video_library_parent_move_uses_the_whole_family(self) -> None:
