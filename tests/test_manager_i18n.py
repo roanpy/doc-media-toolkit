@@ -50,6 +50,7 @@ class ManagerI18nTest(unittest.TestCase):
     def test_english_lookup_and_fallback(self) -> None:
         manager_i18n.set_language("en")
         self.assertEqual(manager_i18n.tr("取消"), "Cancel")
+        self.assertEqual(manager_i18n.tr("打开位置"), "Open Folder")
         # Untranslated keys fall back to the Chinese source unchanged.
         self.assertEqual(manager_i18n.tr("某条没有翻译的文案"), "某条没有翻译的文案")
 

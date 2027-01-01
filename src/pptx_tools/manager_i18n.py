@@ -387,7 +387,7 @@ TRANSLATIONS.update(
         "待清理：": "Cleanup: ",
         "待确认 · 建议 ": "Pending · suggested ",
         "快速": "Fast",
-        "打开位置": "Reveal in Finder",
+        "打开位置": "Open Folder",
         "打开图片库": "Open Library",
         "打开视频库": "Open Library",
         "执行计划": "Planned action",
